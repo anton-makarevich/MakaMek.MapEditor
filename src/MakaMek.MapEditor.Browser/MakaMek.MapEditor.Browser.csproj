@@ -23,9 +23,9 @@
     <TrimmerRootDescriptor Include="TrimmerRoots.xml" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Avalonia.Browser" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Browser" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Sanet.MakaMek.Services.Avalonia.Browser" Version="0.68.0" />
-    <PackageReference Include="Sanet.MVVM.ExternalNavigation.Browser" Version="1.7.1" />
+    <PackageReference Include="Sanet.MVVM.ExternalNavigation.Browser" Version="1.7.3" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\MakaMek.MapEditor\MakaMek.MapEditor.csproj" />
