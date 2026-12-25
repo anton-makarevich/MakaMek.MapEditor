@@ -19,12 +19,12 @@
         once per format to produce both. Signed APKs are emitted as *-Signed.apk.
 
         Reproducibility: the .NET SDK is pinned in /global.json. Verified against
-        .NET Android workload 36.1.69, Android SDK build-tools 36.1.0 and
-        platforms;android-36.
+        .NET Android workload 37.2.31, Android SDK build-tools 37.0.0 and
+        platforms;android-37.0.
     -->
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <TargetFramework>net10.0-android</TargetFramework>
+        <TargetFramework>net11.0-android</TargetFramework>
         <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
         <AndroidTargetSdkVersion>36</AndroidTargetSdkVersion>
         <Nullable>enable</Nullable>
