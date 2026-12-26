@@ -26,6 +26,7 @@
           RowDefinitions="{ff:OnFormFactor Desktop='*', Mobile='*,Auto'}">
         <controls:HexMap
             ContentClicked="MapCanvas_OnContentClicked"
+            ResourcesLocator="{StaticResource IAvaloniaResourcesLocator}"
             x:Name="MapCanvas"/>
 
         <ctrl:HexInfoOverlay x:Name="HexInfoOverlay"

@@ -55,7 +55,7 @@
             </ItemsControl.ItemTemplate>
         </ItemsControl>
         <Grid ColumnDefinitions="*,Auto,Auto"
-              IsVisible="{Binding HexViewModel.IsWater}">
+              IsVisible="{Binding IsWaterSectionVisible}">
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                 <TextBlock Text="{extensions:Localize 'EditMap_WaterDepth'}"
                            Classes="bodySmall" Foreground="{StaticResource TextLightBrush}"/>
@@ -71,7 +71,7 @@
         </Grid>
         <StackPanel IsVisible="{Binding HexViewModel.HasRoadBridge}" Spacing="4">
             <Grid ColumnDefinitions="*,Auto,Auto"
-                  IsVisible="{Binding HexViewModel.IsBridge}">
+                  IsVisible="{Binding IsBridgeSectionVisible}">
                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                     <TextBlock Text="{extensions:Localize 'EditMap_BridgeHeight'}"
                                Classes="bodySmall" Foreground="{StaticResource TextLightBrush}"/>
@@ -86,7 +86,7 @@
                                     ToolTip.Tip="{extensions:Localize 'EditMap_LowerBridge'}"/>
             </Grid>
             <Grid ColumnDefinitions="*,Auto,Auto"
-                  IsVisible="{Binding HexViewModel.IsBridge}">
+                  IsVisible="{Binding IsBridgeSectionVisible}">
                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                     <TextBlock Text="{extensions:Localize 'EditMap_ConstructionFactor'}"
                                Classes="bodySmall" Foreground="{StaticResource TextLightBrush}"/>

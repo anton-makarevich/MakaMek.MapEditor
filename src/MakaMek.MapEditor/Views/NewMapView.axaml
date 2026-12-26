@@ -4,6 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:viewModels="clr-namespace:Sanet.MakaMek.MapEditor.ViewModels"
              xmlns:fragments="using:Sanet.MakaMek.Avalonia.Controls.Fragments"
+             xmlns:maps="using:Sanet.MakaMek.Presentation.ViewModels.Maps"
              xmlns:extensions="clr-namespace:Sanet.MakaMek.Avalonia.Controls.Extensions;assembly=Sanet.MakaMek.Avalonia.Controls"
              xmlns:templatedControls="clr-namespace:Sanet.MakaMek.Avalonia.Controls.TemplatedControls;assembly=Sanet.MakaMek.Avalonia.Controls"
              xmlns:ff="clr-namespace:Avalonia.Markup.Xaml.MarkupExtensions;assembly=Avalonia.Markup.Xaml"
@@ -16,7 +17,23 @@
         <ScrollViewer Grid.Row="0"
                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ScrollViewer.VerticalScrollBarVisibility="Auto">
-            <fragments:MapConfigFragment DataContext="{Binding MapConfig}" />
+            <StackPanel Spacing="8">
+                <fragments:MapConfigFragment DataContext="{Binding MapConfig}" />
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="8,0,8,8">
+                    <TextBlock Text="{extensions:Localize 'MapConfig_Biome'}"
+                               VerticalAlignment="Center"
+                               Classes="label"/>
+                    <ComboBox ItemsSource="{Binding BiomeOptions}"
+                              SelectedItem="{Binding SelectedBiome, Mode=TwoWay}"
+                              MinWidth="160">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="maps:BiomeOption">
+                                <TextBlock Text="{Binding Name}"/>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </StackPanel>
+            </StackPanel>
         </ScrollViewer>
 
         <StackPanel Grid.Row="1" Classes="verticalSpaced">

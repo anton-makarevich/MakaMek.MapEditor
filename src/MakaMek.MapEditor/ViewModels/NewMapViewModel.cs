@@ -1,28 +1,61 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using AsyncAwaitBestPractices;
 using AsyncAwaitBestPractices.MVVM;
 using Microsoft.Extensions.Logging;
 using Sanet.Localization;
+using Sanet.MakaMek.MapEditor.Services;
 using Sanet.MakaMek.Presentation.ViewModels;
 using Sanet.MakaMek.Presentation.ViewModels.Maps;
+using Sanet.MVVM.Core.Models;
 using Sanet.MVVM.Core.ViewModels;
 
 namespace Sanet.MakaMek.MapEditor.ViewModels;
 
 public class NewMapViewModel : BaseViewModel
 {
+    private readonly ILocalizationService _localizationService;
+    private readonly ILogger<NewMapViewModel> _logger;
+    private readonly MapBiomeService _biomeService;
+    private BiomeOption? _userSelectedBiome;
+    private string? _confirmedRestrictedBiomeId;
+    private bool _isApplyingBiome;
+    private bool _isSyncingBiomeSelection;
+    private bool _isSubscribed;
+    private Task? _biomeLoadTask;
+
     public NewMapViewModel(
-        MapGenerationService mapGenerationService,
-        AvailableMapsService availableMapsService,
-        ILogger<MapConfigViewModel> mapConfigLogger,
-        ILocalizationService localizationService)
+        MapConfigViewModel mapConfig,
+        MapBiomeService biomeService,
+        ILocalizationService localizationService,
+        ILogger<NewMapViewModel> logger)
     {
-        MapConfig = new MapConfigViewModel(
-            mapGenerationService,
-            availableMapsService,
-            mapConfigLogger,
-            localizationService);
+        MapConfig = mapConfig;
+        _biomeService = biomeService;
+        _localizationService = localizationService;
+        _logger = logger;
+        SubscribeToMapConfig();
     }
 
     public MapConfigViewModel MapConfig { get; }
+
+    public ObservableCollection<BiomeOption> BiomeOptions { get; } = [];
+
+    public BiomeOption? SelectedBiome
+    {
+        get;
+        set
+        {
+            if (_isSyncingBiomeSelection)
+            {
+                SetProperty(ref field, value);
+                return;
+            }
+
+            if (ReferenceEquals(field, value)) return;
+            SelectBiomeAsync(value).SafeFireAndForget(ex => _logger.LogError(ex, "Failed to change biome"));
+        }
+    }
 
     public IAsyncCommand EditMapCommand => field ??= new AsyncCommand(async () =>
     {
@@ -41,4 +74,294 @@ public class NewMapViewModel : BaseViewModel
     {
         await NavigationService.NavigateToViewModelAsync<AboutViewModel>();
     });
+
+    public override void AttachHandlers()
+    {
+        base.AttachHandlers();
+        SubscribeToMapConfig();
+        LoadBiomesAsync().SafeFireAndForget(ex => _logger.LogError(ex, "Failed to load biomes"));
+    }
+
+    public override void DetachHandlers()
+    {
+        base.DetachHandlers();
+        if (!_isSubscribed) return;
+        MapConfig.PropertyChanged -= OnMapConfigPropertyChanged;
+        _isSubscribed = false;
+    }
+
+    public async Task LoadBiomesAsync()
+    {
+        if (_biomeLoadTask is { IsCompleted: false })
+        {
+            await _biomeLoadTask;
+            return;
+        }
+
+        _biomeLoadTask = LoadBiomesCoreAsync();
+        try
+        {
+            await _biomeLoadTask;
+        }
+        finally
+        {
+            _biomeLoadTask = null;
+        }
+    }
+
+    private async Task LoadBiomesCoreAsync()
+    {
+        try
+        {
+            var loaded = await _biomeService.LoadBiomesAsync();
+            var options = loaded.ToList();
+            var currentBiomeId = MapConfig.Map?.Biome;
+            if (!string.IsNullOrWhiteSpace(currentBiomeId) &&
+                options.All(option => option.Id != currentBiomeId))
+            {
+                options.Add(new BiomeOption(currentBiomeId, currentBiomeId, isAvailable: false));
+            }
+
+            BiomeOptions.Clear();
+            foreach (var option in options)
+                BiomeOptions.Add(option);
+
+            if (_userSelectedBiome != null)
+            {
+                var matching = options.FirstOrDefault(option => option.Id == _userSelectedBiome.Id);
+                if (matching != null)
+                {
+                    _userSelectedBiome = matching;
+                    SyncSelectedBiome(matching);
+                    return;
+                }
+
+                _userSelectedBiome = null;
+            }
+
+            SyncSelectionForBiome(currentBiomeId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to load biomes");
+        }
+    }
+
+    /// <summary>
+    /// Selects a biome for the map that will be edited. Compatible selections are applied to the
+    /// shared map config directly; restricted selections that would drop terrains ask for
+    /// confirmation and replace unsupported terrains with Clear when confirmed.
+    /// </summary>
+    public async Task<bool> SelectBiomeAsync(BiomeOption? option)
+    {
+        if (option == null || !option.IsAvailable || string.IsNullOrWhiteSpace(option.Id))
+        {
+            NotifyPropertyChanged(nameof(SelectedBiome));
+            return false;
+        }
+
+        var previousOverrideEnabled = MapConfig.IsBiomeOverrideEnabled;
+        var previousSharedSelection = MapConfig.SelectedBiome;
+        if (previousOverrideEnabled)
+        {
+            _isApplyingBiome = true;
+            try
+            {
+                MapConfig.IsBiomeOverrideEnabled = false;
+            }
+            finally
+            {
+                _isApplyingBiome = false;
+            }
+        }
+
+        var sourceMap = MapConfig.Map;
+        if (sourceMap == null)
+        {
+            _userSelectedBiome = option;
+            _confirmedRestrictedBiomeId = null;
+            SyncSelectedBiome(option);
+            RestoreSharedOverride(previousOverrideEnabled, previousSharedSelection);
+            return true;
+        }
+
+        if (string.Equals(option.Id, sourceMap.Biome, StringComparison.Ordinal))
+        {
+            _userSelectedBiome = option;
+            _confirmedRestrictedBiomeId = _biomeService.GetSupportedTerrains(option.Id) != null ? option.Id : null;
+            ApplySharedBiomeSelection(option, enabled: false);
+            SyncSelectedBiome(option);
+            return true;
+        }
+
+        var supportedTerrains = _biomeService.GetSupportedTerrains(option.Id);
+        var unsupportedTerrains = _biomeService.GetUnsupportedTerrains(sourceMap, supportedTerrains);
+        if (unsupportedTerrains.Count > 0)
+        {
+            var unsupportedNames = string.Join(", ",
+                unsupportedTerrains.Select(id => _localizationService.GetString($"Terrain_{id}")));
+            var affectedHexCount = _biomeService.CountUnsupportedHexes(sourceMap, supportedTerrains);
+            var message = string.Format(
+                _localizationService.GetString("EditMap_ChangeBiomeConfirmMessage"),
+                option.Name,
+                unsupportedNames,
+                affectedHexCount);
+            var yesAction = new UiAction { Title = _localizationService.GetString("Dialog_Yes") };
+            var noAction = new UiAction { Title = _localizationService.GetString("Dialog_No") };
+
+            var selectedAction = await NavigationService.AskForActionAsync(
+                _localizationService.GetString("EditMap_ChangeBiomeConfirmTitle"),
+                message,
+                yesAction,
+                noAction);
+
+            if (selectedAction != yesAction)
+            {
+                RestoreSharedOverride(previousOverrideEnabled, previousSharedSelection);
+                NotifyPropertyChanged(nameof(SelectedBiome));
+                return false;
+            }
+        }
+
+        _userSelectedBiome = option;
+        _confirmedRestrictedBiomeId = supportedTerrains != null ? option.Id : null;
+        if (unsupportedTerrains.Count > 0)
+            _biomeService.ReplaceUnsupportedTerrains(sourceMap, supportedTerrains);
+
+        ApplySharedBiomeSelection(option, enabled: true);
+        SyncSelectedBiome(option);
+        return true;
+    }
+
+    private void ApplySharedBiomeSelection(BiomeOption option, bool enabled)
+    {
+        _isApplyingBiome = true;
+        try
+        {
+            MapConfig.SelectedBiome = option;
+            MapConfig.IsBiomeOverrideEnabled = enabled;
+        }
+        finally
+        {
+            _isApplyingBiome = false;
+        }
+    }
+
+    private void RestoreSharedOverride(bool previousOverrideEnabled, BiomeOption? previousSharedSelection)
+    {
+        if (!previousOverrideEnabled) return;
+        _isApplyingBiome = true;
+        try
+        {
+            MapConfig.SelectedBiome = previousSharedSelection;
+            MapConfig.IsBiomeOverrideEnabled = true;
+        }
+        finally
+        {
+            _isApplyingBiome = false;
+        }
+    }
+
+    private void SyncSelectedBiome(BiomeOption? option)
+    {
+        _isSyncingBiomeSelection = true;
+        try
+        {
+            SelectedBiome = option;
+        }
+        finally
+        {
+            _isSyncingBiomeSelection = false;
+        }
+    }
+
+    private void SyncSelectionForBiome(string? biomeId)
+    {
+        if (string.IsNullOrWhiteSpace(biomeId))
+        {
+            SyncSelectedBiome(null);
+            return;
+        }
+
+        var option = BiomeOptions.FirstOrDefault(candidate => candidate.Id == biomeId);
+        if (option == null)
+        {
+            option = new BiomeOption(biomeId, biomeId, isAvailable: false);
+            BiomeOptions.Add(option);
+        }
+
+        SyncSelectedBiome(option);
+    }
+
+    private void SubscribeToMapConfig()
+    {
+        if (_isSubscribed) return;
+        MapConfig.PropertyChanged += OnMapConfigPropertyChanged;
+        _isSubscribed = true;
+    }
+
+    private void OnMapConfigPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_isApplyingBiome) return;
+
+        if (e.PropertyName == nameof(MapConfigViewModel.SelectedTabIndex) ||
+            e.PropertyName == nameof(MapConfigViewModel.SelectedMap))
+        {
+            _userSelectedBiome = null;
+            _confirmedRestrictedBiomeId = null;
+            SyncSelectionForBiome(MapConfig.Map?.Biome);
+            return;
+        }
+
+        if (e.PropertyName != nameof(MapConfigViewModel.Map)) return;
+        HandleMapChanged();
+    }
+
+    private void HandleMapChanged()
+    {
+        var map = MapConfig.Map;
+        if (map == null || _userSelectedBiome == null)
+        {
+            SyncSelectionForBiome(map?.Biome);
+            return;
+        }
+
+        var targetBiome = _userSelectedBiome;
+        if (string.Equals(map.Biome, targetBiome.Id, StringComparison.Ordinal))
+        {
+            SyncSelectedBiome(targetBiome);
+            return;
+        }
+
+        if (!targetBiome.IsAvailable)
+        {
+            SyncSelectionForBiome(map.Biome);
+            return;
+        }
+
+        var supportedTerrains = _biomeService.GetSupportedTerrains(targetBiome.Id);
+        var unsupportedTerrains = _biomeService.GetUnsupportedTerrains(map, supportedTerrains);
+        if (unsupportedTerrains.Count > 0)
+        {
+            if (!string.Equals(_confirmedRestrictedBiomeId, targetBiome.Id, StringComparison.Ordinal))
+            {
+                SelectBiomeAsync(targetBiome).SafeFireAndForget(ex => _logger.LogError(ex, "Failed to apply biome"));
+                return;
+            }
+
+            _biomeService.ReplaceUnsupportedTerrains(map, supportedTerrains);
+        }
+
+        _isApplyingBiome = true;
+        try
+        {
+            MapConfig.SelectedBiome = targetBiome;
+            MapConfig.IsBiomeOverrideEnabled = true;
+        }
+        finally
+        {
+            _isApplyingBiome = false;
+        }
+        SyncSelectedBiome(targetBiome);
+    }
 }
