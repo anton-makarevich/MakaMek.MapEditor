@@ -24,7 +24,7 @@ public partial class App : Application
     {
         if (Resources[MVVM.DI.Avalonia.Extensions.AppBuilderExtensions.ServiceCollectionResourceKey] is not IServiceCollection services)
         {
-            throw new Exception("Services are not initialized");
+            throw new InvalidOperationException("Services are not initialized");
         }
 
         services.RegisterServices();
@@ -70,7 +70,7 @@ public partial class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    private void RegisterViews(INavigationService navigationService)
+    private static void RegisterViews(INavigationService navigationService)
     {
         navigationService.RegisterViews(typeof(MainMenuView), typeof(MainMenuViewModel));
         navigationService.RegisterViews(typeof(NewMapView), typeof(NewMapViewModel));

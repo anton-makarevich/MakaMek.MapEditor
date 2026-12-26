@@ -1,3 +1,4 @@
+using System.Globalization;
 using AsyncAwaitBestPractices;
 using AsyncAwaitBestPractices.MVVM;
 using Microsoft.Extensions.Logging;
@@ -61,22 +62,30 @@ public class MainMenuViewModel : BaseViewModel
 
             BiomeLoadingStatus = _loadedBiomes == 0
                 ? _localizationService.GetString("Status_NoBiomesFound")
-                : string.Format(_localizationService.GetString("Status_BiomesLoaded"), _loadedBiomes);
+                : string.Format(CultureInfo.CurrentCulture, _localizationService.GetString("Status_BiomesLoaded"), _loadedBiomes);
 
             if (_loadedBiomes == 0)
-                throw new Exception(_localizationService.GetString("Status_NoBiomesFound"));
+                throw new InvalidOperationException(_localizationService.GetString("Status_NoBiomesFound"));
 
             await NavigationService.NavigateToViewModelAsync<NewMapViewModel>();
         }
         catch (Exception ex)
         {
             HasError = true;
-            BiomeLoadingStatus = string.Format(_localizationService.GetString("Status_ErrorLoadingBiomes"), ex.Message);
-            _logger.LogError(ex, "Error loading biomes");
+            BiomeLoadingStatus = string.Format(CultureInfo.CurrentCulture, _localizationService.GetString("Status_ErrorLoadingBiomes"), ex.Message);
+            LogBiomeLoadFailed(_logger, ex);
         }
         finally
         {
             IsLoading = false;
         }
     }
+
+    private static void LogBiomeLoadFailed(ILogger logger, Exception exception) =>
+        logger.Log<object>(
+            LogLevel.Error,
+            default,
+            "Error loading biomes",
+            exception,
+            static (state, _) => state.ToString() ?? string.Empty);
 }

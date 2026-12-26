@@ -6,7 +6,7 @@
              The .NET SDK version is pinned in /global.json. -->
         <Deterministic>true</Deterministic>
         <ContinuousIntegrationBuild Condition="'$(ContinuousIntegrationBuild)' == '' and '$(CI)' == 'true'">true</ContinuousIntegrationBuild>
-        <Version>0.7.18</Version>
+        <Version>0.7.19</Version>
         <Authors>Anton Makarevich</Authors>
         <Company>Anton Makarevich</Company>
         <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
@@ -15,5 +15,33 @@
         <AvaloniaVersion>12.2.2</AvaloniaVersion>
         <!-- Single source of truth for the Avalonia Developer Tools version (Debug-only AvaloniaUI.DiagnosticsSupport). Keep in sync with the installed tool. -->
         <AvaloniaDevToolsVersion>2.2.3</AvaloniaDevToolsVersion>
+        <!-- Deterministic analyzer gate (same setup as MakaMek). Enabled only for
+             the reusable editor library; tests, desktop and platform heads, tools
+             and infra are excluded. -->
+        <SonarAnalyzerVersion>10.38.0.16364</SonarAnalyzerVersion>
+        <EnableDeterministicAnalyzers Condition="'$(EnableDeterministicAnalyzers)' == ''">false</EnableDeterministicAnalyzers>
+        <EnableDeterministicAnalyzers Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(MSBuildProjectDirectory)', '[/\\]src[/\\]MakaMek\.MapEditor([/\\]|$)'))">true</EnableDeterministicAnalyzers>
+
+        <!-- Set the SDK-known properties unconditionally: some IDE project-file schemas
+             reject a Condition attribute on them. -->
+        <DeterministicAnalysisMode Condition="'$(EnableDeterministicAnalyzers)' == 'true'">Recommended</DeterministicAnalysisMode>
+        <DeterministicEnforceCodeStyleInBuild Condition="'$(EnableDeterministicAnalyzers)' == 'true'">true</DeterministicEnforceCodeStyleInBuild>
+        <DeterministicEnableNETAnalyzers>true</DeterministicEnableNETAnalyzers>
+        <DeterministicEnableNETAnalyzers Condition="'$(EnableDeterministicAnalyzers)' != 'true'">false</DeterministicEnableNETAnalyzers>
+
+        <AnalysisMode>$(DeterministicAnalysisMode)</AnalysisMode>
+        <EnforceCodeStyleInBuild>$(DeterministicEnforceCodeStyleInBuild)</EnforceCodeStyleInBuild>
+        <EnableNETAnalyzers>$(DeterministicEnableNETAnalyzers)</EnableNETAnalyzers>
     </PropertyGroup>
+
+    <!-- Code-metrics thresholds (CA1502/CA1506) validated by CA1509. -->
+    <ItemGroup Condition="'$(EnableDeterministicAnalyzers)' == 'true'">
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)CodeMetricsConfig.txt" />
+    </ItemGroup>
+
+    <!-- Analyzer-only, applies to the reusable library; rule severities live in .editorconfig. -->
+    <ItemGroup Condition="'$(EnableDeterministicAnalyzers)' == 'true'">
+        <PackageReference Include="SonarAnalyzer.CSharp" Version="$(SonarAnalyzerVersion)" PrivateAssets="all"
+                          IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
+    </ItemGroup>
 </Project>

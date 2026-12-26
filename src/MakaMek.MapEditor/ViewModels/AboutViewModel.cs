@@ -12,6 +12,7 @@ public class AboutViewModel : BaseViewModel
     private readonly IExternalNavigationService _externalNavigationService;
     private readonly ILocalizationService _localizationService;
     private readonly ILogger<AboutViewModel> _logger;
+    private readonly string _version;
 
     public AboutViewModel(
         IExternalNavigationService externalNavigationService,
@@ -21,19 +22,10 @@ public class AboutViewModel : BaseViewModel
         _externalNavigationService = externalNavigationService;
         _localizationService = localizationService;
         _logger = logger;
+        _version = ResolveVersion();
     }
 
-    public string Version
-    {
-        get
-        {
-            var assembly = Assembly.GetExecutingAssembly();
-            var infoVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            if (!string.IsNullOrEmpty(infoVersion))
-                return $"v{infoVersion}";
-            return assembly.GetName().Version?.ToString() ?? "NA";
-        }
-    }
+    public string Version => _version;
 
     public string Title => _localizationService.GetString("About_Title");
     public string Description => _localizationService.GetString("About_Description");
@@ -49,9 +41,9 @@ public class AboutViewModel : BaseViewModel
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to open GitHub repository");
+            LogOpenGitHubFailed(_logger, ex);
         }
-    }, onException: ex => _logger.LogError(ex, "Failed to open GitHub repository"));
+    }, onException: ex => LogOpenGitHubFailed(_logger, ex));
 
     public IAsyncCommand OpenContactCommand => field ??= new AsyncCommand(async () =>
     {
@@ -61,9 +53,9 @@ public class AboutViewModel : BaseViewModel
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to open contact email");
+            LogOpenContactFailed(_logger, ex);
         }
-    }, onException: ex => _logger.LogError(ex, "Failed to open contact email"));
+    }, onException: ex => LogOpenContactFailed(_logger, ex));
 
     public IAsyncCommand OpenPrivacyPolicyCommand => field ??= new AsyncCommand(async () =>
     {
@@ -74,9 +66,9 @@ public class AboutViewModel : BaseViewModel
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to open privacy policy");
+            LogOpenPrivacyPolicyFailed(_logger, ex);
         }
-    }, onException: ex => _logger.LogError(ex, "Failed to open privacy policy"));
+    }, onException: ex => LogOpenPrivacyPolicyFailed(_logger, ex));
 
     public IAsyncCommand CloseCommand => field ??= new AsyncCommand(async () =>
     {
@@ -86,7 +78,48 @@ public class AboutViewModel : BaseViewModel
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to navigate back");
+            LogNavigateBackFailed(_logger, ex);
         }
-    }, onException: ex => _logger.LogError(ex, "Failed to navigate back"));
+    }, onException: ex => LogNavigateBackFailed(_logger, ex));
+
+    private static string ResolveVersion()
+    {
+        var assembly = Assembly.GetExecutingAssembly();
+        var infoVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrEmpty(infoVersion))
+            return $"v{infoVersion}";
+        return assembly.GetName().Version?.ToString() ?? "NA";
+    }
+
+    private static void LogOpenGitHubFailed(ILogger logger, Exception exception) =>
+        logger.Log<object>(
+            LogLevel.Error,
+            default,
+            "Failed to open GitHub repository",
+            exception,
+            static (state, _) => state.ToString() ?? string.Empty);
+
+    private static void LogOpenContactFailed(ILogger logger, Exception exception) =>
+        logger.Log<object>(
+            LogLevel.Error,
+            default,
+            "Failed to open contact email",
+            exception,
+            static (state, _) => state.ToString() ?? string.Empty);
+
+    private static void LogOpenPrivacyPolicyFailed(ILogger logger, Exception exception) =>
+        logger.Log<object>(
+            LogLevel.Error,
+            default,
+            "Failed to open privacy policy",
+            exception,
+            static (state, _) => state.ToString() ?? string.Empty);
+
+    private static void LogNavigateBackFailed(ILogger logger, Exception exception) =>
+        logger.Log<object>(
+            LogLevel.Error,
+            default,
+            "Failed to navigate back",
+            exception,
+            static (state, _) => state.ToString() ?? string.Empty);
 }

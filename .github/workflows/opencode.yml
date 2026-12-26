@@ -1,63 +1,72 @@
 name: opencode
 
+# Thin caller for the shared Sanet.Forge opencode workflow. Triggers,
+# eligibility/concurrency policy, permissions, and secrets stay here; the shared
+# workflow owns tooling and execution logic. See Sanet.Forge
+# `.github/workflows/opencode.yml` for the trust model.
+
 on:
   issue_comment:
     types: [created]
   pull_request_review_comment:
     types: [created]
 
+permissions: {}
+
 jobs:
-  opencode:
-    timeout-minutes: 30
-    if: |
-      (contains(github.event.comment.body, '/oc') ||
-      contains(github.event.comment.body, '/opencode')) &&
-      github.event.comment.user.type != 'Bot' &&
-        contains(
-          fromJson('["OWNER"]'),
-          github.event.comment.author_association
-        )
+  command_gate:
+    # Cheap gate with no checkout and no secrets: only eligible owner commands
+    # enter the shared concurrency group or invoke the reusable workflow.
     runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: write
-      pull-requests: write
-      issues: write
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      eligible: ${{ steps.gate.outputs.eligible }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: Install mise tools
-        uses: jdx/mise-action@v2
-
-      - name: Install skills
-        run: mise run install-skills
-
-      - name: Install Serena
-        run: mise run install-serena
-
-      - name: Configure Serena for OpenCode
-        run: |
-          cat > opencode.json << 'EOF'
-          {
-            "mcp": {
-              "serena": {
-                "type": "local",
-                "command": ["serena", "start-mcp-server", "--context=ide"],
-                "enabled": true
-              }
-            }
-          }
-          EOF
-
-      - name: Run OpenCode
-        uses: anomalyco/opencode/github@v1.15.10
+      - name: Check /oc command
+        id: gate
         env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        with:
-          model: opencode/big-pickle
-          share: true
-          agent: build
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_USER_TYPE: ${{ github.event.comment.user.type }}
+          COMMENT_ASSOCIATION: ${{ github.event.comment.author_association }}
+        run: |
+          set -euo pipefail
+          eligible=false
+          number=""
+          if [ "${EVENT_NAME}" = "issue_comment" ]; then
+            number="${ISSUE_NUMBER}"
+          elif [ "${EVENT_NAME}" = "pull_request_review_comment" ]; then
+            number="${PR_NUMBER}"
+          fi
+          first_line="${COMMENT_BODY%%$'\n'*}"
+          first_line="${first_line#"${first_line%%[![:space:]]*}"}"
+          if [[ "${number}" =~ ^[0-9]+$ ]] \
+              && [ "${COMMENT_USER_TYPE}" != "Bot" ] \
+              && [ "${COMMENT_ASSOCIATION}" = "OWNER" ] \
+              && [[ "${first_line}" =~ ^/oc([[:space:]]|$) ]]; then
+            eligible=true
+          fi
+          echo "eligible=${eligible}" >> "$GITHUB_OUTPUT"
+
+  opencode:
+    needs: command_gate
+    if: needs.command_gate.outputs.eligible == 'true'
+    concurrency:
+      # One agent run per issue/PR: two runs on the same branch would race on push.
+      group: opencode-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
+    uses: anton-makarevich/Sanet.Forge/.github/workflows/opencode.yml@7f79129bdcbad1a89b89d71c3aae96bf28fe81a8
+    permissions:
+      actions: read
+      contents: write
+      issues: write
+      pull-requests: write
+    secrets:
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENCODE_BOT_TOKEN: ${{ secrets.OPENCODE_BOT_TOKEN }}
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    with:
+      enable_avalonia_docs: true
