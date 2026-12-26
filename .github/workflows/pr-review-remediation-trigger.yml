@@ -68,5 +68,6 @@ jobs:
         changing an area, for example `sanet-mvvm` for ViewModels, commands, DI
         and navigation, `style-avalonia-app` for AXAML/styles,
         `generate-unit-tests` for tests, `coverage-check` for test coverage,
-        or `navigate-docs` for docs. They are installed from the trusted
-        default branch.
+        or `navigate-docs` for docs. They are installed by the trusted
+        default branch's `mise run install-skills` task from pinned, reviewed
+        source revisions.

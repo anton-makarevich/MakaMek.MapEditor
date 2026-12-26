@@ -179,11 +179,12 @@ call `SetNavigationService(...)` on view models in tests.
 ## Skills and MCP tools
 
 - Repo-local skills are installed to `.agents/skills` with
-  `mise run install-skills`: `sanet-mvvm` (ViewModels, commands, DI and
-  navigation — consult even for small ViewModel changes), `style-avalonia-app`
-  (AXAML/styles), `generate-unit-tests` (xUnit/Shouldly/NSubstitute tests —
-  required by the test coverage agent), `coverage-check`, `navigate-docs`,
-  `find-skills`, `tdd`, `triage`, and `handoff`.
+  `mise run install-skills` from pinned, reviewed source revisions:
+  `sanet-mvvm` (ViewModels, commands, DI and navigation — consult even for
+  small ViewModel changes), `style-avalonia-app` (AXAML/styles),
+  `generate-unit-tests` (xUnit/Shouldly/NSubstitute tests — required by the
+  test coverage agent), `coverage-check`, `navigate-docs`, `find-skills`,
+  `tdd`, `triage`, and `handoff`.
 - OpenCode-native skills live under `.opencode/skills/`. The vendored
   `code-review` skill (with its references) is the checklist used by the PR
   Review workflow; keep its upstream attribution and sync it deliberately in

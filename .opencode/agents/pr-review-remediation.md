@@ -30,8 +30,9 @@ permissions:
   - action: grep
     resource: "*.env*"
     effect: deny
-  # Repository skills are installed from the trusted default branch. Load the
-  # one relevant to the area before changing it.
+  # Repository skills are installed from pinned immutable revisions by the
+  # trusted default branch's install-skills task. Load the one relevant to the
+  # area before changing it.
   - action: skill
     resource: "*"
     effect: allow

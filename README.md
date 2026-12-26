@@ -51,7 +51,9 @@ reusable workflows, pinned to the immutable commit
 `7f79129bdcbad1a89b89d71c3aae96bf28fe81a8`. Caller workflows keep only the
 triggers, secret-free eligibility gates, concurrency policy, permissions,
 secrets and repository configuration; review/agent definitions and tooling
-come from the trusted default branch or the pinned Sanet.Forge revision.
+come from the trusted default branch or the pinned Sanet.Forge revision, and
+skill contents are installed from pinned source revisions by the trusted
+`mise run install-skills` task.
 
 ### Commands
 
@@ -102,7 +104,8 @@ installs Cocodif itself (no local CI installation task is required), posts the
 Cocodif diff-coverage sticky comment, and, when uncovered lines are reported,
 invokes its nested test coverage agent. The agent loads the
 `generate-unit-tests` skill (installed into `.agents/skills` by
-`mise run install-skills`), writes meaningful xUnit/Shouldly/NSubstitute tests
+`mise run install-skills` from pinned, reviewed source revisions), writes
+meaningful xUnit/Shouldly/NSubstitute tests
 under `tests/MakaMek.MapEditor.Test/`, and may publish a **stacked test PR** on
 an `agent/...` branch targeting the source PR branch. If validation fails, the
 candidate is still preserved for review as a **draft** stacked PR and must not

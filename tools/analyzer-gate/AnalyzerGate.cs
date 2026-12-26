@@ -119,7 +119,11 @@ internal static class Program
         RegexOptions.CultureInvariant);
 
     private static readonly Regex RecordBodyMemberPattern = new(
-        @"^(?<modifiers>(?:(?:public|private|protected|internal|static|sealed|abstract|partial|readonly|required|new|volatile|const|virtual|override)\s+)*)(?<type>(?:global::)?@?[A-Za-z_][A-Za-z0-9_\.]*(?:\s*<[^;{}()=]+>)?(?:\s*\[[,\s]*\])?\??)\s+(?<name>@?[A-Za-z_][A-Za-z0-9_]*)\s*(?<tail>=>|\{|$|=|;)",
+        @"^(?<modifiers>(?:(?:public|private|protected|internal|static|sealed|abstract|partial|readonly|required|new|volatile|const|virtual|override)\s+)*)(?<type>(?:global::)?@?[A-Za-z_][A-Za-z0-9_\.]*(?:\s*<[^;{}()=]+>)?(?:\s*\[[,\s]*\])?\??)\s+(?<name>@?[A-Za-z_][A-Za-z0-9_]*)\s*(?<tail>=>|\{|,|$|=|;)",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex FieldDeclaratorNamePattern = new(
+        @"^\s*@?(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?==|,|;|$|\[)",
         RegexOptions.CultureInvariant);
 
     private static readonly Regex RecordTypedEqualsPattern = new(
@@ -265,13 +269,14 @@ internal static class Program
         var configChanged = false;
         foreach (var arg in args)
         {
-            if (arg == "CodeMetricsConfig.txt")
+            var path = CanonicalizePath(repoRoot, arg);
+            if (path == "CodeMetricsConfig.txt")
             {
                 configChanged = true;
             }
             else
             {
-                explicitFiles.Add(CanonicalizePath(repoRoot, arg));
+                explicitFiles.Add(path);
             }
         }
 
@@ -1092,12 +1097,14 @@ internal static class Program
             if (!conditionalStates[index].IsActive) continue;
 
             var line = lines[index];
-            var trimmed = line.Text.TrimStart();
-            var declaration = RecordDeclarationPattern.Match(trimmed);
+            var strippedDeclaration = StripLeadingAttributes(line.Text);
+            var declarationText = strippedDeclaration.TrimStart();
+            var declaration = RecordDeclarationPattern.Match(declarationText);
             if (!declaration.Success) continue;
 
-            var leadingWhitespace = line.Text.Length - trimmed.Length;
-            var nameStart = line.Offset + leadingWhitespace + declaration.Groups["name"].Index;
+            var declarationOffset = line.Text.Length - strippedDeclaration.Length
+                + strippedDeclaration.Length - declarationText.Length;
+            var nameStart = line.Offset + declarationOffset + declaration.Groups["name"].Index;
             var nameEnd = nameStart + declaration.Groups["name"].Length;
             var recordName = declaration.Groups["name"].Value.TrimStart('@');
 
@@ -1161,6 +1168,22 @@ internal static class Program
                     if (seenMembers.Add(member))
                     {
                         members.Add(new RecordMemberCandidate(LineAt(source, candidate.Offset), member, Compact(type)));
+                    }
+
+                    if (tail is "=>" or "{") continue;
+                    var remainingFields = candidateTrimmed[
+                        (memberMatch.Groups["name"].Index + memberMatch.Groups["name"].Length)..];
+                    var fieldParts = SplitTopLevel(remainingFields, ',');
+                    for (var fieldIndex = 1; fieldIndex < fieldParts.Count; fieldIndex++)
+                    {
+                        var extraMatch = FieldDeclaratorNamePattern.Match(fieldParts[fieldIndex]);
+                        if (!extraMatch.Success) continue;
+                        var extraMember = extraMatch.Groups["name"].Value.TrimStart('@');
+                        if (seenMembers.Add(extraMember))
+                        {
+                            members.Add(new RecordMemberCandidate(
+                                LineAt(source, candidate.Offset), extraMember, Compact(type)));
+                        }
                     }
                 }
             }

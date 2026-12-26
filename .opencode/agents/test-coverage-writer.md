@@ -30,7 +30,8 @@ permissions:
   - action: grep
     resource: "*.env*"
     effect: deny
-  # The repository skill is installed from the trusted base revision.
+  # The repository skill is installed from a pinned, reviewed source by the
+  # trusted base revision's install-skills task.
   - action: skill
     resource: "generate-unit-tests"
     effect: allow

@@ -3,11 +3,11 @@
 "uv" = "0.12.0"
 
 [tasks.install-skills]
-description = "Installs all skills (local + third-party) to .agents/skills and .claude/skills via the skills.sh CLI"
+description = "Installs all skills (local + third-party) from pinned source revisions to .agents/skills and .claude/skills via the skills.sh CLI"
 run = [
-  "npx -y skills add https://github.com/anton-makarevich/MakaMek --skill coverage-check --skill generate-unit-tests --skill navigate-docs --skill sanet-mvvm --skill style-avalonia-app --agent claude-code opencode -y",
-  "npx -y skills add https://github.com/vercel-labs/skills --skill find-skills --agent claude-code opencode -y",
-  "npx -y skills add https://github.com/mattpocock/skills --skill tdd --skill triage --skill handoff --agent claude-code opencode -y",
+  "npx -y skills@1.12.2 add https://github.com/anton-makarevich/MakaMek/tree/84a8d2581cd9c25147f13148576161b274ae0a0e --skill coverage-check --skill generate-unit-tests --skill navigate-docs --skill sanet-mvvm --skill style-avalonia-app --agent claude-code opencode -y",
+  "npx -y skills@1.12.2 add https://github.com/vercel-labs/skills/tree/cf40f6eb937e8ec9212250622e95d59b276f6802 --skill find-skills --agent claude-code opencode -y",
+  "npx -y skills@1.12.2 add https://github.com/mattpocock/skills/tree/688f28b1fffc493a91d0d92f4a41ec1a8a853194 --skill tdd --skill triage --skill handoff --agent claude-code opencode -y",
 ]
 
 [tasks.install-serena]
