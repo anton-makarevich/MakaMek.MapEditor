@@ -16,4 +16,11 @@
         <!-- Single source of truth for the Avalonia Developer Tools version (Debug-only AvaloniaUI.DiagnosticsSupport). Keep in sync with the installed tool. -->
         <AvaloniaDevToolsVersion>2.2.3</AvaloniaDevToolsVersion>
     </PropertyGroup>
+
+    <!-- Code-metrics thresholds (CA1502/CA1506) validated by CA1509 through the
+         trusted analyzer gate. Analyzer modes and package references keep the
+         SDK defaults already used by this solution. -->
+    <ItemGroup>
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)CodeMetricsConfig.txt" />
+    </ItemGroup>
 </Project>

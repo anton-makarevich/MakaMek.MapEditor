@@ -1,0 +1,22 @@
+name: PR Review (fork notice)
+
+# Thin caller for the shared Sanet.Forge fork notice. `pull_request_target`
+# runs from the default branch with a writable token for forks; the shared
+# workflow deliberately does not check out any repository content.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, edited]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  notice:
+    if: |
+      (github.event.action != 'edited' || github.event.changes.base != null) &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name != github.repository
+    uses: anton-makarevich/Sanet.Forge/.github/workflows/pr-review-fork-notice.yml@7f79129bdcbad1a89b89d71c3aae96bf28fe81a8
+    permissions:
+      pull-requests: write

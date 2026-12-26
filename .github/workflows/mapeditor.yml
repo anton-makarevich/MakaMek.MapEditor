@@ -40,6 +40,37 @@ jobs:
           files: ./tests/MakaMek.MapEditor.Test/coverage.opencover.xml
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: true
+
+  coverage:
+    # Diff coverage for the shared coverage-comment workflow. The test job above
+    # keeps the existing merge-commit Codecov/NuGet gate; this job checks out
+    # the pull request head so the coverage matches the API diff.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout pull request head
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Run MapEditor tests with coverage
+        run: dotnet test tests/MakaMek.MapEditor.Test/MakaMek.MapEditor.Test.csproj /p:CollectCoverage=true /p:CoverletOutputFormat=opencover /p:ExcludeByAttribute=GeneratedCodeAttribute /p:Include=[Sanet.MakaMek.MapEditor]Sanet.MakaMek.MapEditor.ViewModels*
+
+      # Consumed by coverage-comment.yml, which merges module coverage into a
+      # single diff-coverage report and triggers the test coverage agent.
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-mapeditor
+          path: tests/MakaMek.MapEditor.Test/coverage.opencover.xml
+          if-no-files-found: ignore
   
   publish-nuget:
     runs-on: ubuntu-latest
@@ -51,7 +82,7 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-        
+
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:

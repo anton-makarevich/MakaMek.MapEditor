@@ -3,11 +3,11 @@
 "uv" = "0.12.0"
 
 [tasks.install-skills]
-description = "Installs all skills (local + third-party) to .agents/skills via the skills.sh CLI"
+description = "Installs all skills (local + third-party) to .agents/skills and .claude/skills via the skills.sh CLI"
 run = [
-  "npx -y skills add https://github.com/anton-makarevich/MakaMek/skills --dir .agents/skills -y",
-  "npx -y skills add https://github.com/vercel-labs/skills --skill find-skills --dir .agents/skills -y",
-  "npx -y skills add https://github.com/mattpocock/skills --skill tdd --skill triage --skill handoff --dir .agents/skills -y",
+  "npx -y skills add https://github.com/anton-makarevich/MakaMek --skill coverage-check --skill generate-unit-tests --skill navigate-docs --skill sanet-mvvm --skill style-avalonia-app --agent claude-code opencode -y",
+  "npx -y skills add https://github.com/vercel-labs/skills --skill find-skills --agent claude-code opencode -y",
+  "npx -y skills add https://github.com/mattpocock/skills --skill tdd --skill triage --skill handoff --agent claude-code opencode -y",
 ]
 
 [tasks.install-serena]
@@ -20,3 +20,7 @@ serena --version
 [tasks.update-serena]
 description = "Updates the Serena MCP server to the latest version"
 run = "uv tool upgrade --python 3.13 serena-agent"
+
+[tasks.analyzer-gate]
+description = "Runs the zero-tolerance, diff-scoped .NET analyzer and style gate on changed C# files (vs origin/main, or explicit files; library, desktop and test projects use both passes; allowlist in tools/analyzer-gate/exclusions.txt; shared Android, browser and macOS iOS stages validate those heads)"
+run = "dotnet run tools/analyzer-gate/AnalyzerGate.cs --"

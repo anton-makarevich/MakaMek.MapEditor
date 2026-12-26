@@ -1,0 +1,72 @@
+name: PR Review Remediation Trigger
+
+# Thin caller for the shared Sanet.Forge `/remediate-review` command. Remediation
+# stays strictly opt-in; the workflow definition comes from the default branch
+# so PR-controlled code never runs with PAT secrets.
+
+on:
+  issue_comment:
+    types:
+      - created
+
+permissions: {}
+
+jobs:
+  command_gate:
+    # Cheap gate with no checkout and no secrets: only eligible maintainer
+    # commands invoke the shared workflow and receive its secrets.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      eligible: ${{ steps.gate.outputs.eligible }}
+    steps:
+      - name: Check /remediate-review command
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_IS_PR: ${{ github.event.issue.pull_request != null }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_USER_TYPE: ${{ github.event.comment.user.type }}
+          COMMENT_ASSOCIATION: ${{ github.event.comment.author_association }}
+        run: |
+          set -euo pipefail
+          eligible=false
+          first_line="${COMMENT_BODY%%$'\n'*}"
+          first_line="${first_line#"${first_line%%[![:space:]]*}"}"
+          if [ "${EVENT_NAME}" = "issue_comment" ] \
+              && [ "${ISSUE_IS_PR}" = "true" ] \
+              && [ "${COMMENT_USER_TYPE}" != "Bot" ] \
+              && [[ "${COMMENT_ASSOCIATION}" =~ ^(OWNER|MEMBER)$ ]] \
+              && [[ "${ISSUE_NUMBER}" =~ ^[0-9]+$ ]] \
+              && [[ "${first_line}" =~ ^/remediate-review([[:space:]]|$) ]]; then
+            eligible=true
+          fi
+          echo "eligible=${eligible}" >> "$GITHUB_OUTPUT"
+
+  run_remediation_command:
+    needs: command_gate
+    if: needs.command_gate.outputs.eligible == 'true'
+    uses: anton-makarevich/Sanet.Forge/.github/workflows/pr-review-remediation-trigger.yml@7f79129bdcbad1a89b89d71c3aae96bf28fe81a8
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    secrets:
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENCODE_BOT_TOKEN: ${{ secrets.OPENCODE_BOT_TOKEN }}
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    with:
+      solution_file: MakaMek.MapEditor.slnx
+      android_project: src/MakaMek.MapEditor.Android/MakaMek.MapEditor.Android.csproj
+      browser_project: src/MakaMek.MapEditor.Browser/MakaMek.MapEditor.Browser.csproj
+      ios_project: src/MakaMek.MapEditor.iOS/MakaMek.MapEditor.iOS.csproj
+      enable_avalonia_docs: true
+      skills_hint: |-
+        Load the relevant repository skills with the `skill` tool BEFORE
+        changing an area, for example `sanet-mvvm` for ViewModels, commands, DI
+        and navigation, `style-avalonia-app` for AXAML/styles,
+        `generate-unit-tests` for tests, `coverage-check` for test coverage,
+        or `navigate-docs` for docs. They are installed from the trusted
+        default branch.

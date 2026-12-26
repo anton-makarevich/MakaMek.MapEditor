@@ -1,0 +1,84 @@
+# Root editor config for the analyzer gates (adapted from MakaMek).
+# Only the deterministic rules listed here are enforced, either by
+# `dotnet format analyzers --severity warn` or by `dotnet format style
+# --severity warn`; whitespace formatting is intentionally not enforced.
+#
+# This repository deliberately keeps the SDK's existing analyzer defaults
+# instead of disabling every analyzer and opting rules back in one by one.
+# Only the deterministic gate rules are raised to warning here.
+
+root = true
+
+[*.cs]
+# --- Built-in .NET code style rules (dotnet format style) ---
+# Remove unnecessary using directives. IDE0005 is not reported on build
+# without GenerateDocumentationFile, so the style formatter enforces it.
+dotnet_diagnostic.IDE0005.severity = warning
+
+# Prefer collection expressions; exact type matching avoids semantic changes.
+# The SDK default is `when_types_loosely_match`, which can change the concrete
+# collection type (for example, `IEnumerable<T> x = new List<T> { ... }`).
+dotnet_style_prefer_collection_expression = when_types_exactly_match
+dotnet_diagnostic.IDE0028.severity = warning
+dotnet_diagnostic.IDE0300.severity = warning
+dotnet_diagnostic.IDE0301.severity = warning
+dotnet_diagnostic.IDE0302.severity = warning
+dotnet_diagnostic.IDE0303.severity = warning
+dotnet_diagnostic.IDE0304.severity = warning
+dotnet_diagnostic.IDE0305.severity = warning
+dotnet_diagnostic.IDE0306.severity = warning
+
+# Enforce file-scoped namespaces; block-scoped stays disabled.
+csharp_style_namespace_declarations = file_scoped
+dotnet_diagnostic.IDE0161.severity = warning
+dotnet_diagnostic.IDE0160.severity = none
+
+# Use pattern matching.
+dotnet_diagnostic.IDE0078.severity = warning
+
+# --- Built-in .NET code-metrics rules (thresholds in CodeMetricsConfig.txt) ---
+# Avoid excessive inheritance depth.
+dotnet_diagnostic.CA1501.severity = warning
+# Avoid excessive cyclomatic complexity.
+dotnet_diagnostic.CA1502.severity = warning
+# Avoid unmaintainable code (low maintainability index).
+dotnet_diagnostic.CA1505.severity = warning
+# Avoid excessive class coupling.
+dotnet_diagnostic.CA1506.severity = warning
+# CA1509 (invalid CodeMetricsConfig.txt) must live in .globalconfig.
+
+# --- SonarAnalyzer.CSharp ---
+# Cognitive complexity of methods should not be too high (active when the
+# Sonar analyzer package is referenced).
+dotnet_diagnostic.S3776.severity = warning
+
+# Preserve the SDK analyzer defaults outside the gated projects: tools are repo
+# tooling, and the shared validation stages install workloads and build the
+# platform heads separately.
+[tools/**/*.cs]
+dotnet_diagnostic.CA1501.severity = none
+dotnet_diagnostic.CA1502.severity = none
+dotnet_diagnostic.CA1505.severity = none
+dotnet_diagnostic.CA1506.severity = none
+dotnet_diagnostic.S3776.severity = none
+
+[src/MakaMek.MapEditor.Android/**/*.cs]
+dotnet_diagnostic.CA1501.severity = none
+dotnet_diagnostic.CA1502.severity = none
+dotnet_diagnostic.CA1505.severity = none
+dotnet_diagnostic.CA1506.severity = none
+dotnet_diagnostic.S3776.severity = none
+
+[src/MakaMek.MapEditor.Browser/**/*.cs]
+dotnet_diagnostic.CA1501.severity = none
+dotnet_diagnostic.CA1502.severity = none
+dotnet_diagnostic.CA1505.severity = none
+dotnet_diagnostic.CA1506.severity = none
+dotnet_diagnostic.S3776.severity = none
+
+[src/MakaMek.MapEditor.iOS/**/*.cs]
+dotnet_diagnostic.CA1501.severity = none
+dotnet_diagnostic.CA1502.severity = none
+dotnet_diagnostic.CA1505.severity = none
+dotnet_diagnostic.CA1506.severity = none
+dotnet_diagnostic.S3776.severity = none
