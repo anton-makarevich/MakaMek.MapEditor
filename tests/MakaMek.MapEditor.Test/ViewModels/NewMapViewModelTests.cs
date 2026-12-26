@@ -28,6 +28,7 @@ public class NewMapViewModelTests
     private readonly ITerrainAssetService _assetService = Substitute.For<ITerrainAssetService>();
     private readonly ILocalizationService _localizationService = Substitute.For<ILocalizationService>();
     private readonly ILogger<MapConfigViewModel> _mapConfigLogger = Substitute.For<ILogger<MapConfigViewModel>>();
+    private readonly ILogger<NewMapViewModel> _logger = Substitute.For<ILogger<NewMapViewModel>>();
     private readonly IMapPreviewRenderer _previewRenderer = Substitute.For<IMapPreviewRenderer>();
     private readonly IMapResourceProvider _mapResourceProvider = Substitute.For<IMapResourceProvider>();
     private readonly IFileService _fileService = Substitute.For<IFileService>();
@@ -68,7 +69,7 @@ public class NewMapViewModelTests
             _mapConfig,
             new MapBiomeService(_assetService, _mapFactory),
             _localizationService,
-            Substitute.For<ILogger<NewMapViewModel>>());
+            _logger);
         _sut.SetNavigationService(_navigationService);
     }
 
@@ -524,5 +525,162 @@ public class NewMapViewModelTests
         _sut.SelectedBiome.ShouldNotBeNull();
         _sut.SelectedBiome.Id.ShouldBe(DesertId);
         _sut.MapConfig.IsBiomeOverrideEnabled.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SelectedBiome_WhenSetThroughProperty_AppliesBiomeOverrideAndUpdatesMap()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId]));
+        SetupBiomeFactoryPassThrough();
+        SelectMap(CreateMap(GrasslandsId, (1, 1, 0, [new ClearTerrain(), new RoughTerrain()])));
+        await _sut.LoadBiomesAsync();
+
+        _sut.SelectedBiome = new BiomeOption(DesertId, "Desert", true, DesertTerrains);
+
+        _sut.MapConfig.IsBiomeOverrideEnabled.ShouldBeTrue();
+        _sut.MapConfig.SelectedBiome.ShouldNotBeNull();
+        _sut.MapConfig.SelectedBiome.Id.ShouldBe(DesertId);
+        _sut.MapConfig.Map.ShouldNotBeNull();
+        _sut.MapConfig.Map.Biome.ShouldBe(DesertId);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(DesertId);
+    }
+
+    [Fact]
+    public async Task LoadBiomesAsync_WhenUserSelectedBiomeIsStillLoaded_PreservesUserSelectionInstance()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", null);
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId]));
+        await _sut.LoadBiomesAsync();
+        (await _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert"))).ShouldBeTrue();
+
+        SetupBiome(DesertId, "Desert Updated", null);
+        await _sut.LoadBiomesAsync();
+
+        _sut.BiomeOptions.Select(option => option.Id).ShouldBe([GrasslandsId, DesertId]);
+        var expected = _sut.BiomeOptions.Single(option => option.Id == DesertId);
+        expected.Name.ShouldBe("Desert Updated");
+        _sut.SelectedBiome.ShouldBeSameAs(expected);
+    }
+
+    [Fact]
+    public async Task LoadBiomesAsync_WhenUserSelectedBiomeIsNoLongerLoaded_ClearsUserSelection()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", null);
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId]));
+        await _sut.LoadBiomesAsync();
+        (await _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert"))).ShouldBeTrue();
+
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([GrasslandsId]));
+        await _sut.LoadBiomesAsync();
+
+        _sut.BiomeOptions.Select(option => option.Id).ShouldBe([GrasslandsId]);
+        _sut.SelectedBiome.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task LoadBiomesAsync_WhenAssetLoadingFails_LogsErrorAndKeepsExistingOptions()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([GrasslandsId]));
+        await _sut.LoadBiomesAsync();
+        var loadFailure = new InvalidOperationException("biome load failed");
+        _assetService.GetLoadedBiomes().Returns(Task.FromException<IEnumerable<string>>(loadFailure));
+
+        await Should.NotThrowAsync(() => _sut.LoadBiomesAsync());
+
+        _logger.Received(1).Log(
+            LogLevel.Error,
+            default,
+            "Failed to load biomes",
+            loadFailure,
+            Arg.Any<Func<object, Exception?, string>>());
+        _sut.BiomeOptions.Select(option => option.Id).ShouldBe([GrasslandsId]);
+    }
+
+    [Fact]
+    public async Task MapConfig_WhenSameBiomeSelectedExternally_KeepsUserSelectedBiomeInstance()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId]));
+        SetupBiomeFactoryPassThrough();
+        SelectMap(CreateMap(GrasslandsId, (1, 1, 0, [new ClearTerrain(), new RoughTerrain()])));
+        await _sut.LoadBiomesAsync();
+        var optionA = new BiomeOption(DesertId, "Desert", true, DesertTerrains);
+        (await _sut.SelectBiomeAsync(optionA)).ShouldBeTrue();
+        var optionB = new BiomeOption(DesertId, "Desert", true, DesertTerrains);
+
+        _sut.MapConfig.SelectedBiome = optionB;
+
+        _sut.SelectedBiome.ShouldBeSameAs(optionA);
+        _sut.MapConfig.SelectedBiome.ShouldBeSameAs(optionB);
+        _sut.MapConfig.IsBiomeOverrideEnabled.ShouldBeTrue();
+        _sut.MapConfig.Map.ShouldNotBeNull();
+        _sut.MapConfig.Map.Biome.ShouldBe(DesertId);
+        await _navigationService.DidNotReceiveWithAnyArgs()
+            .AskForActionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<UiAction>(), Arg.Any<UiAction>());
+    }
+
+    [Fact]
+    public async Task MapConfig_WhenBiomeOverrideDisabledExternally_RestoresUserSelectedBiome()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId]));
+        SetupBiomeFactoryPassThrough();
+        SelectMap(CreateMap(GrasslandsId, (1, 1, 0, [new ClearTerrain(), new RoughTerrain()])));
+        await _sut.LoadBiomesAsync();
+        (await _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains))).ShouldBeTrue();
+
+        _sut.MapConfig.IsBiomeOverrideEnabled = false;
+
+        _sut.MapConfig.IsBiomeOverrideEnabled.ShouldBeTrue();
+        _sut.MapConfig.SelectedBiome.ShouldNotBeNull();
+        _sut.MapConfig.SelectedBiome.Id.ShouldBe(DesertId);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(DesertId);
+        _sut.MapConfig.Map.ShouldNotBeNull();
+        _sut.MapConfig.Map.Biome.ShouldBe(DesertId);
+    }
+
+    [Fact]
+    public async Task MapConfig_WhenExternalMapHasUnsupportedTerrains_ReplacesThemWithoutPrompting()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        SetupBiome(SnowId, "Snow", null);
+        _assetService.GetLoadedBiomes().Returns(
+            Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId, SnowId]));
+        SetupBiomeFactoryPassThrough();
+        BattleMap? snowMap = null;
+        _mapFactory.CreateWithBiome(Arg.Any<IBattleMap>(), SnowId).Returns(callInfo =>
+        {
+            var source = callInfo.ArgAt<IBattleMap>(0);
+            snowMap = (BattleMap)new BattleMapFactory().CreateWithBiome(source, SnowId);
+            snowMap.GetHex(new HexCoordinates(1, 1))!.ReplaceTerrains([new LightWoodsTerrain()]);
+            return snowMap;
+        });
+        SelectMap(CreateMap(GrasslandsId, (1, 1, 0, [new ClearTerrain(), new RoughTerrain()])));
+        await _sut.LoadBiomesAsync();
+        (await _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains))).ShouldBeTrue();
+
+        _sut.MapConfig.SelectedBiome = new BiomeOption(SnowId, "Snow", true, null);
+
+        snowMap.ShouldNotBeNull();
+        snowMap!.Biome.ShouldBe(SnowId);
+        var hex = snowMap.GetHex(new HexCoordinates(1, 1)).ShouldNotBeNull();
+        hex.HasTerrain(MakaMekTerrains.LightWoods).ShouldBeFalse();
+        hex.HasTerrain(MakaMekTerrains.Clear).ShouldBeTrue();
+        _sut.MapConfig.SelectedBiome.ShouldNotBeNull();
+        _sut.MapConfig.SelectedBiome.Id.ShouldBe(DesertId);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(DesertId);
+        await _navigationService.DidNotReceiveWithAnyArgs()
+            .AskForActionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<UiAction>(), Arg.Any<UiAction>());
     }
 }

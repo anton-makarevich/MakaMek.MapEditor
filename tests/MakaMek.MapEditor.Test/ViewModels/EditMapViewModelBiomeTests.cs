@@ -174,6 +174,29 @@ public class EditMapViewModelBiomeTests
     }
 
     [Fact]
+    public async Task SelectedBiome_WhenSetThroughProperty_AppliesCompatibleBiomeAndRefreshesTools()
+    {
+        SetupSupported(GrasslandsId, null);
+        SetupSupported(DesertId, DesertTerrains);
+        var map = CreateMap(4, 4, GrasslandsId);
+        AddHex(map, 1, 1, 2, new ClearTerrain(), new RoughTerrain());
+        _sut.Initialize(map);
+
+        _sut.SelectedBiome = new BiomeOption(DesertId, "Desert", true, DesertTerrains);
+
+        _sut.Map.ShouldNotBeNull();
+        _sut.Map.Biome.ShouldBe(DesertId);
+        _sut.Map.GetHex(new HexCoordinates(1, 1)).ShouldNotBeNull().Level.ShouldBe(2);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(DesertId);
+        _sut.CurrentBiomeName.ShouldBe("Desert");
+        _sut.AvailableTerrains.Select(t => t.Id).ShouldBe(
+            [MakaMekTerrains.Clear, MakaMekTerrains.Rough]);
+        await _navigationService.DidNotReceiveWithAnyArgs()
+            .AskForActionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<UiAction>(), Arg.Any<UiAction>());
+    }
+
+    [Fact]
     public async Task LoadBiomesAsync_LoadsOptionsAndCurrentBiomeName()
     {
         SetupSupported(DesertId, DesertTerrains);
