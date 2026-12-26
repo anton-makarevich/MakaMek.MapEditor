@@ -32,5 +32,4 @@ src/MakaMek.MapEditor/Views/EditMapView.axaml.cs:CA1506:EditMapView
 src/MakaMek.MapEditor/ViewModels/EditMapViewModel.cs:CA1506:EditMapViewModel
 # Pre-existing style debt: remove when these files are otherwise touched.
 src/MakaMek.MapEditor/Converters/StringToImageConverter.cs:IDE0005
-src/MakaMek.MapEditor/Views/EditMapView.axaml.cs:IDE0028
 tests/MakaMek.MapEditor.Test/Converters/StringToImageConverterTests.cs:IDE0005

@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:templatedControls="clr-namespace:Sanet.MakaMek.Avalonia.Controls.TemplatedControls;assembly=Sanet.MakaMek.Avalonia.Controls"
              xmlns:extensions="clr-namespace:Sanet.MakaMek.Avalonia.Controls.Extensions;assembly=Sanet.MakaMek.Avalonia.Controls"
+             xmlns:maps="using:Sanet.MakaMek.Presentation.ViewModels.Maps"
              x:Class="Sanet.MakaMek.MapEditor.Controls.SettingsPanel"
              x:CompileBindings="False"
              ZIndex="200">
@@ -31,6 +32,20 @@
                     </Grid>
                 </Border>
                 <StackPanel Grid.Row="1" Spacing="10" Margin="10">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="{extensions:Localize 'MapConfig_Biome'}"
+                                   Classes="label"
+                                   Foreground="{StaticResource TextLightBrush}"/>
+                        <ComboBox ItemsSource="{Binding BiomeOptions}"
+                                  SelectedItem="{Binding SelectedBiome, Mode=TwoWay}"
+                                  HorizontalAlignment="Stretch">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="maps:BiomeOption">
+                                    <TextBlock Text="{Binding Name}"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </StackPanel>
                     <StackPanel Spacing="10">
                         <CheckBox Content="{extensions:Localize 'BattleMap_ShowLabels'}"
                                   IsChecked="{Binding HexConfiguration.ShowLabels}"
