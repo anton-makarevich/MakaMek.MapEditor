@@ -1,0 +1,41 @@
+name: Coverage Comments
+
+# Thin caller for the shared Sanet.Forge Coverage Comments workflow. The
+# workflow_run list, concurrency, permissions, and MapEditor module configuration
+# stay here; the shared workflow owns coverage collection, reporting, and
+# triggering the test coverage agent.
+
+permissions: {}
+
+on:
+  workflow_run:
+    workflows:
+      - MakaMek MapEditor Library
+    types:
+      - completed
+
+# Serialise comment writers per pull request so a slower run cannot overwrite a
+# complete table with a partial one. Do not cancel in progress: the run that
+# observes the last module finishing is the one that posts the merged report.
+concurrency:
+  group: coverage-comment-${{ github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  post-coverage-comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      !startsWith(github.event.workflow_run.head_branch, 'agent/')
+    uses: anton-makarevich/Sanet.Forge/.github/workflows/coverage-comment.yml@7f79129bdcbad1a89b89d71c3aae96bf28fe81a8
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    secrets:
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENCODE_BOT_TOKEN: ${{ secrets.OPENCODE_BOT_TOKEN }}
+      RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    with:
+      module_workflow_regex: mapeditor
+      instrumented_source_regex: 'MakaMek\.MapEditor/ViewModels'
+      cocodif_include: src/MakaMek.MapEditor/ViewModels/**

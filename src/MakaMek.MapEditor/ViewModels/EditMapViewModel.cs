@@ -186,85 +186,87 @@ public class EditMapViewModel : BaseViewModel
         return Task.CompletedTask;
     });
 
-    public IAsyncCommand RaiseBridgeLevelCommand => field ??= new AsyncCommand(() =>
+    public IAsyncCommand RaiseBridgeLevelCommand => field ??= new AsyncCommand(RaiseBridgeLevelAsync);
+
+    private Task RaiseBridgeLevelAsync()
     {
-        if (_currentHex == null) return Task.CompletedTask;
-        if (Map == null) return Task.CompletedTask;
+        if (_currentHex == null || Map == null) return Task.CompletedTask;
 
         var bridge = _currentHex.GetTerrain(MakaMekTerrains.Bridge) as BridgeTerrain;
         var road = _currentHex.GetTerrain(MakaMekTerrains.Road);
-
         if (bridge == null && road == null) return Task.CompletedTask;
 
-        Hex updatedHex;
-        if (road != null)
+        var updatedHex = BuildRaisedBridgeHex(_currentHex, bridge, road != null);
+        ApplyUpdatedHex(updatedHex);
+        return Task.CompletedTask;
+    }
+
+    private static Hex BuildRaisedBridgeHex(Hex currentHex, BridgeTerrain? bridge, bool hasRoad)
+    {
+        var updatedHex = new Hex(currentHex.Coordinates, currentHex.Level);
+        foreach (var terrain in currentHex.GetTerrains())
         {
-            updatedHex = new Hex(_currentHex.Coordinates, _currentHex.Level);
-            foreach (var terrain in _currentHex.GetTerrains())
+            if (hasRoad)
             {
                 if (terrain is RoadTerrain) continue;
                 updatedHex.AddTerrain(terrain);
+                continue;
             }
+
+            updatedHex.AddTerrain(terrain is BridgeTerrain
+                ? new BridgeTerrain(bridge!.Height + 1, bridge.ConstructionFactor)
+                : terrain);
+        }
+
+        if (hasRoad)
             updatedHex.AddTerrain(new BridgeTerrain(1, DefaultConstructionFactor));
-        }
-        else
-        {
-            updatedHex = new Hex(_currentHex.Coordinates, _currentHex.Level);
-            foreach (var terrain in _currentHex.GetTerrains())
-            {
-                if (terrain is BridgeTerrain)
-                    updatedHex.AddTerrain(new BridgeTerrain(bridge!.Height + 1, bridge.ConstructionFactor));
-                else
-                    updatedHex.AddTerrain(terrain);
-            }
-        }
+        return updatedHex;
+    }
 
-        Map.AddHex(updatedHex);
-        _currentHex = updatedHex;
-        HexViewModel?.UpdateFromHex(updatedHex);
-        HexUpdated?.Invoke(updatedHex);
-        return Task.CompletedTask;
-    });
+    public IAsyncCommand LowerBridgeLevelCommand => field ??= new AsyncCommand(LowerBridgeLevelAsync);
 
-    public IAsyncCommand LowerBridgeLevelCommand => field ??= new AsyncCommand(() =>
+    private Task LowerBridgeLevelAsync()
     {
-        if (_currentHex == null) return Task.CompletedTask;
-        if (Map == null) return Task.CompletedTask;
+        if (_currentHex == null || Map == null) return Task.CompletedTask;
 
         var bridge = _currentHex.GetTerrain(MakaMekTerrains.Bridge) as BridgeTerrain;
         if (bridge == null) return Task.CompletedTask;
 
         var newHeight = bridge.Height - 1;
+        var updatedHex = BuildLoweredBridgeHex(_currentHex, bridge, newHeight);
+        ApplyUpdatedHex(updatedHex);
+        return Task.CompletedTask;
+    }
 
-        Hex updatedHex;
-        if (newHeight <= 0 && !_currentHex.HasTerrain(MakaMekTerrains.Water))
+    private static Hex BuildLoweredBridgeHex(Hex currentHex, BridgeTerrain bridge, int newHeight)
+    {
+        var replaceWithRoad = newHeight <= 0 && !currentHex.HasTerrain(MakaMekTerrains.Water);
+        var updatedHex = new Hex(currentHex.Coordinates, currentHex.Level);
+        foreach (var terrain in currentHex.GetTerrains())
         {
-            updatedHex = new Hex(_currentHex.Coordinates, _currentHex.Level);
-            foreach (var terrain in _currentHex.GetTerrains())
+            if (terrain is BridgeTerrain)
             {
-                if (terrain is BridgeTerrain) continue;
+                if (replaceWithRoad) continue;
+                updatedHex.AddTerrain(new BridgeTerrain(Math.Max(DefaultBridgeHeight, newHeight), bridge.ConstructionFactor));
+            }
+            else
+            {
                 updatedHex.AddTerrain(terrain);
             }
-            updatedHex.AddTerrain(new RoadTerrain());
-        }
-        else
-        {
-            updatedHex = new Hex(_currentHex.Coordinates, _currentHex.Level);
-            foreach (var terrain in _currentHex.GetTerrains())
-            {
-                if (terrain is BridgeTerrain)
-                    updatedHex.AddTerrain(new BridgeTerrain(Math.Max(DefaultBridgeHeight, newHeight), bridge.ConstructionFactor));
-                else
-                    updatedHex.AddTerrain(terrain);
-            }
         }
 
-        Map.AddHex(updatedHex);
+        if (replaceWithRoad)
+            updatedHex.AddTerrain(new RoadTerrain());
+        return updatedHex;
+    }
+
+    private void ApplyUpdatedHex(Hex updatedHex)
+    {
+        Map!.AddHex(updatedHex);
         _currentHex = updatedHex;
         HexViewModel?.UpdateFromHex(updatedHex);
         HexUpdated?.Invoke(updatedHex);
-        return Task.CompletedTask;
-    });
+    }
 
     public IAsyncCommand IncreaseConstructionFactorCommand => field ??= new AsyncCommand(() =>
     {
@@ -338,6 +340,8 @@ public class EditMapViewModel : BaseViewModel
         new RoughTerrain(),
         new WaterTerrain()
     ];
+
+    private static readonly JsonSerializerOptions ExportSerializerOptions = new() { WriteIndented = true };
 
     private const string AssetBaseUri = "avares://Sanet.MakaMek.MapEditor/Assets";
 
@@ -436,66 +440,67 @@ public class EditMapViewModel : BaseViewModel
     private static Hex ApplyTerrainToHex(Hex hex, Terrain terrain)
     {
         var newId = terrain.Id;
-
-        if (newId == MakaMekTerrains.Clear)
+        return newId switch
         {
-            foreach (var t in hex.GetTerrains().ToList())
-                hex.RemoveTerrain(t.Id);
-            hex.AddTerrain(terrain);
-            return hex;
-        }
+            MakaMekTerrains.Clear => ReplaceWithClearTerrain(hex, terrain),
+            MakaMekTerrains.Water => ApplyWaterTerrain(hex, terrain),
+            MakaMekTerrains.Road => ApplyRoadTerrain(hex, terrain),
+            MakaMekTerrains.Bridge => ApplyBridgeTerrain(hex, terrain),
+            _ => ReplaceGroundTerrain(hex, terrain)
+        };
+    }
 
-        if (IsGroundTerrain(newId))
-        {
-            
-            var existing = hex.GetTerrains().FirstOrDefault(t => IsGroundTerrain(t.Id));
-            if (existing != null)
-                hex.RemoveTerrain(existing.Id);
-            hex.AddTerrain(terrain);
-            return hex;
-        }
-
-        if (newId == MakaMekTerrains.Water)
-        {
-            hex.RemoveTerrain(MakaMekTerrains.Water);
-            foreach (var t in hex.GetTerrains().Where(t => IsGroundTerrain(t.Id)).ToList())
-                hex.RemoveTerrain(t.Id);
-            if (hex.HasTerrain(MakaMekTerrains.Road))
-            {
-                hex.RemoveTerrain(MakaMekTerrains.Road);
-                hex.AddTerrain(new BridgeTerrain(DefaultBridgeHeight, DefaultConstructionFactor));
-            }
-            hex.AddTerrain(terrain);
-            return hex;
-        }
-
-        if (newId == MakaMekTerrains.Road)
-        {
-            if (hex.HasTerrain(MakaMekTerrains.Bridge))
-                return hex;
-            hex.RemoveTerrain(MakaMekTerrains.Road);
-            if (hex.HasTerrain(MakaMekTerrains.Water))
-                hex.AddTerrain(new BridgeTerrain(DefaultBridgeHeight, DefaultConstructionFactor));
-            else
-                hex.AddTerrain(terrain);
-            return hex;
-        }
-
-        if (newId == MakaMekTerrains.Bridge)
-        {
-            hex.RemoveTerrain(MakaMekTerrains.Road);
-            hex.RemoveTerrain(MakaMekTerrains.Bridge);
-            if (hex.HasTerrain(MakaMekTerrains.Water) && terrain is BridgeTerrain bt)
-                hex.AddTerrain(new BridgeTerrain(bt.Height, bt.ConstructionFactor));
-            else
-                hex.AddTerrain(new RoadTerrain());
-            return hex;
-        }
-
-        var oldGround = hex.GetTerrains().FirstOrDefault(t => IsGroundTerrain(t.Id));
-        if (oldGround != null)
-            hex.RemoveTerrain(oldGround.Id);
+    private static Hex ReplaceWithClearTerrain(Hex hex, Terrain terrain)
+    {
+        foreach (var existing in hex.GetTerrains().ToList())
+            hex.RemoveTerrain(existing.Id);
         hex.AddTerrain(terrain);
+        return hex;
+    }
+
+    private static Hex ReplaceGroundTerrain(Hex hex, Terrain terrain)
+    {
+        var existing = hex.GetTerrains().FirstOrDefault(t => IsGroundTerrain(t.Id));
+        if (existing != null)
+            hex.RemoveTerrain(existing.Id);
+        hex.AddTerrain(terrain);
+        return hex;
+    }
+
+    private static Hex ApplyWaterTerrain(Hex hex, Terrain terrain)
+    {
+        hex.RemoveTerrain(MakaMekTerrains.Water);
+        foreach (var ground in hex.GetTerrains().Where(t => IsGroundTerrain(t.Id)).ToList())
+            hex.RemoveTerrain(ground.Id);
+        if (hex.HasTerrain(MakaMekTerrains.Road))
+        {
+            hex.RemoveTerrain(MakaMekTerrains.Road);
+            hex.AddTerrain(new BridgeTerrain(DefaultBridgeHeight, DefaultConstructionFactor));
+        }
+        hex.AddTerrain(terrain);
+        return hex;
+    }
+
+    private static Hex ApplyRoadTerrain(Hex hex, Terrain terrain)
+    {
+        if (hex.HasTerrain(MakaMekTerrains.Bridge))
+            return hex;
+        hex.RemoveTerrain(MakaMekTerrains.Road);
+        if (hex.HasTerrain(MakaMekTerrains.Water))
+            hex.AddTerrain(new BridgeTerrain(DefaultBridgeHeight, DefaultConstructionFactor));
+        else
+            hex.AddTerrain(terrain);
+        return hex;
+    }
+
+    private static Hex ApplyBridgeTerrain(Hex hex, Terrain terrain)
+    {
+        hex.RemoveTerrain(MakaMekTerrains.Road);
+        hex.RemoveTerrain(MakaMekTerrains.Bridge);
+        if (hex.HasTerrain(MakaMekTerrains.Water) && terrain is BridgeTerrain bridge)
+            hex.AddTerrain(new BridgeTerrain(bridge.Height, bridge.ConstructionFactor));
+        else
+            hex.AddTerrain(new RoadTerrain());
         return hex;
     }
 
@@ -560,7 +565,7 @@ public class EditMapViewModel : BaseViewModel
         }
         catch (Exception e)
         {
-            Logger.LogError(e, "Failed to export PDF");
+            LogPdfExportFailed(Logger, e);
         }
     }
 
@@ -576,7 +581,7 @@ public class EditMapViewModel : BaseViewModel
         }
         catch (Exception e)
         {
-            Logger.LogError(e, "Failed to capture and export map as PDF");
+            LogPdfCaptureExportFailed(Logger, e);
         }
     }
 
@@ -584,9 +589,9 @@ public class EditMapViewModel : BaseViewModel
     {
         if (Map == null) return;
         var data = Map.ToData();
-        var json = JsonSerializer.Serialize(data, options: new JsonSerializerOptions { WriteIndented = true });
+        var json = JsonSerializer.Serialize(data, ExportSerializerOptions);
         await _fileService.SaveJsonFile(LocalizationService.GetString("EditMap_ExportMapDialogTitle"), "map.json", json);
-    }, onException: ex => Logger.LogError(ex, "Failed to export map"));
+    }, onException: ex => LogMapExportFailed(Logger, ex));
 
     public ILocalizationService LocalizationService { get; }
 
@@ -625,7 +630,7 @@ public class EditMapViewModel : BaseViewModel
 
         IsMenuVisible = false;
         await NavigationService.NavigateBackAsync();
-    }, onException: ex => Logger.LogError(ex, "Failed to close map"));
+    }, onException: ex => LogCloseMapFailed(Logger, ex));
 
     public IAsyncCommand CloseHexInfoCommand => field ??= new AsyncCommand(() =>
     {
@@ -639,4 +644,36 @@ public class EditMapViewModel : BaseViewModel
     {
         await NavigationService.NavigateToViewModelAsync<AboutViewModel>();
     });
+
+    private static void LogPdfExportFailed(ILogger logger, Exception exception) =>
+        logger.Log<object>(
+            LogLevel.Error,
+            default,
+            "Failed to export PDF",
+            exception,
+            static (state, _) => state.ToString() ?? string.Empty);
+
+    private static void LogPdfCaptureExportFailed(ILogger logger, Exception exception) =>
+        logger.Log<object>(
+            LogLevel.Error,
+            default,
+            "Failed to capture and export map as PDF",
+            exception,
+            static (state, _) => state.ToString() ?? string.Empty);
+
+    private static void LogMapExportFailed(ILogger logger, Exception exception) =>
+        logger.Log<object>(
+            LogLevel.Error,
+            default,
+            "Failed to export map",
+            exception,
+            static (state, _) => state.ToString() ?? string.Empty);
+
+    private static void LogCloseMapFailed(ILogger logger, Exception exception) =>
+        logger.Log<object>(
+            LogLevel.Error,
+            default,
+            "Failed to close map",
+            exception,
+            static (state, _) => state.ToString() ?? string.Empty);
 }

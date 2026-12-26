@@ -1,0 +1,36 @@
+# Analyzer-gate allowlist.
+#
+# One `path:RULE[:symbol]` per line. A finding on that file with that rule is reported as
+# "excluded" instead of failing the gate. The optional `symbol` is the declaration name the
+# analyzer quotes in its message (for example 'ProcessCommand'): when present, only that
+# declaration is excluded, so an entry cannot blanket every finding of the rule in the file.
+# Everything else must be fixed or refactored.
+#
+# Rules for adding an entry:
+#   * it must be a pre-existing finding on a type whose public contract cannot change, and
+#   * the comment must name the measured value and why it cannot be reduced here.
+#
+# An entry whose file is part of the diff but matches no finding fails the gate, so remove
+# entries once the debt is paid.
+# Do NOT use this file for new debt, and never add #pragma warning disable / [SuppressMessage].
+#
+# ---------------------------------------------------------------------------------------------
+# Pre-existing Avalonia view/control hierarchy depth (CA1501): Avalonia's control inheritance
+# chain is itself 11-13 levels deep, so every UserControl/Window/Button in this repository
+# exceeds the default threshold of 6 by construction and cannot be reduced in app code.
+src/MakaMek.MapEditor/Controls/HexInfoOverlay.axaml.cs:CA1501:HexInfoOverlay
+src/MakaMek.MapEditor/Controls/SettingsPanel.axaml.cs:CA1501:SettingsPanel
+src/MakaMek.MapEditor/Controls/StepperButton.cs:CA1501:StepperButton
+src/MakaMek.MapEditor/Views/AboutView.axaml.cs:CA1501:AboutView
+src/MakaMek.MapEditor/Views/EditMapView.axaml.cs:CA1501:EditMapView
+src/MakaMek.MapEditor/Views/MainMenuView.axaml.cs:CA1501:MainMenuView
+src/MakaMek.MapEditor/Views/MainWindow.axaml.cs:CA1501:MainWindow
+src/MakaMek.MapEditor/Views/NewMapView.axaml.cs:CA1501:NewMapView
+# EditMapView (64): the compiled AXAML view wires the map editor controls and commands.
+src/MakaMek.MapEditor/Views/EditMapView.axaml.cs:CA1506:EditMapView
+# EditMapViewModel (51): the public bindable surface is consumed by compiled AXAML bindings.
+src/MakaMek.MapEditor/ViewModels/EditMapViewModel.cs:CA1506:EditMapViewModel
+# Pre-existing style debt: remove when these files are otherwise touched.
+src/MakaMek.MapEditor/Converters/StringToImageConverter.cs:IDE0005
+src/MakaMek.MapEditor/Views/EditMapView.axaml.cs:IDE0028
+tests/MakaMek.MapEditor.Test/Converters/StringToImageConverterTests.cs:IDE0005
