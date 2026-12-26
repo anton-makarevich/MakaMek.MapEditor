@@ -21,7 +21,6 @@ public class NewMapViewModel : BaseViewModel
     private readonly ILogger<NewMapViewModel> _logger;
     private readonly MapBiomeService _biomeService;
     private BiomeOption? _userSelectedBiome;
-    private string? _confirmedRestrictedBiomeId;
     private bool _isApplyingBiome;
     private bool _isSyncingBiomeSelection;
     private bool _isSubscribed;
@@ -201,7 +200,6 @@ public class NewMapViewModel : BaseViewModel
         if (sourceMap == null)
         {
             _userSelectedBiome = option;
-            _confirmedRestrictedBiomeId = null;
             ApplySharedBiomeSelection(option, enabled: true);
             SyncSelectedBiome(option);
             return true;
@@ -210,7 +208,6 @@ public class NewMapViewModel : BaseViewModel
         if (string.Equals(option.Id, sourceMap.Biome, StringComparison.Ordinal))
         {
             _userSelectedBiome = option;
-            _confirmedRestrictedBiomeId = _biomeService.GetSupportedTerrains(option.Id) != null ? option.Id : null;
             ApplySharedBiomeSelection(option, enabled: false);
             SyncSelectedBiome(option);
             return true;
@@ -218,27 +215,67 @@ public class NewMapViewModel : BaseViewModel
 
         var supportedTerrains = _biomeService.GetSupportedTerrains(option.Id);
         var unsupportedTerrains = MapBiomeService.GetUnsupportedTerrains(sourceMap, supportedTerrains);
-        if (unsupportedTerrains.Count > 0 &&
-            !await ConfirmBiomeChangeAsync(option, sourceMap, supportedTerrains, unsupportedTerrains))
+        if (unsupportedTerrains.Count > 0)
         {
-            RestoreSharedOverride(previousOverrideEnabled, previousSharedSelection);
-            NotifyPropertyChanged(nameof(SelectedBiome));
-            return false;
+            bool confirmed;
+            try
+            {
+                confirmed = await ConfirmBiomeChangeAsync(option, sourceMap, supportedTerrains, unsupportedTerrains);
+            }
+            catch
+            {
+                RestoreSharedOverrideIfOwned(previousOverrideEnabled, previousSharedSelection, sourceMap);
+                NotifyPropertyChanged(nameof(SelectedBiome));
+                throw;
+            }
+
+            if (!confirmed)
+            {
+                RestoreSharedOverrideIfOwned(previousOverrideEnabled, previousSharedSelection, sourceMap);
+                NotifyPropertyChanged(nameof(SelectedBiome));
+                return false;
+            }
         }
 
         if (IsBiomeSelectionStale(version, sourceMap))
         {
+            RestoreSharedOverrideIfOwned(previousOverrideEnabled, previousSharedSelection, sourceMap);
+            NotifyPropertyChanged(nameof(SelectedBiome));
+            return false;
+        }
+
+        return ApplyBiomeSelection(option, sourceMap, supportedTerrains, unsupportedTerrains.Count > 0,
+            previousOverrideEnabled, previousSharedSelection);
+    }
+
+    private bool ApplyBiomeSelection(
+        BiomeOption option,
+        IBattleMap sourceMap,
+        IReadOnlySet<MakaMekTerrains>? supportedTerrains,
+        bool hasUnsupportedTerrains,
+        bool previousOverrideEnabled,
+        BiomeOption? previousSharedSelection)
+    {
+        var originalTerrains = hasUnsupportedTerrains ? CaptureTerrains(sourceMap) : null;
+        try
+        {
+            if (hasUnsupportedTerrains)
+                MapBiomeService.ReplaceUnsupportedTerrains(sourceMap, supportedTerrains);
+
+            ApplySharedBiomeSelection(option, enabled: true);
+        }
+        catch (Exception ex)
+        {
+            if (originalTerrains != null)
+                RestoreTerrains(sourceMap, originalTerrains);
+
             RestoreSharedOverride(previousOverrideEnabled, previousSharedSelection);
+            LogError(_logger, ex, $"Failed to change biome to {option.Id}");
             NotifyPropertyChanged(nameof(SelectedBiome));
             return false;
         }
 
         _userSelectedBiome = option;
-        _confirmedRestrictedBiomeId = supportedTerrains != null ? option.Id : null;
-        if (unsupportedTerrains.Count > 0)
-            MapBiomeService.ReplaceUnsupportedTerrains(sourceMap, supportedTerrains);
-
-        ApplySharedBiomeSelection(option, enabled: true);
         SyncSelectedBiome(option);
         return true;
     }
@@ -300,18 +337,49 @@ public class NewMapViewModel : BaseViewModel
         }
     }
 
+    private bool OwnsSharedOverrideSnapshot(
+        bool previousOverrideEnabled,
+        BiomeOption? previousSharedSelection,
+        IBattleMap sourceMap) =>
+        previousOverrideEnabled &&
+        !MapConfig.IsBiomeOverrideEnabled &&
+        ReferenceEquals(MapConfig.SelectedBiome, previousSharedSelection) &&
+        ReferenceEquals(MapConfig.Map, sourceMap);
+
+    private void RestoreSharedOverrideIfOwned(
+        bool previousOverrideEnabled,
+        BiomeOption? previousSharedSelection,
+        IBattleMap sourceMap)
+    {
+        if (OwnsSharedOverrideSnapshot(previousOverrideEnabled, previousSharedSelection, sourceMap))
+            RestoreSharedOverride(previousOverrideEnabled, previousSharedSelection);
+    }
+
     private void RestoreSharedOverride(bool previousOverrideEnabled, BiomeOption? previousSharedSelection)
     {
-        if (!previousOverrideEnabled) return;
         _isApplyingBiome = true;
         try
         {
+            if (!previousOverrideEnabled)
+                MapConfig.IsBiomeOverrideEnabled = false;
             MapConfig.SelectedBiome = previousSharedSelection;
-            MapConfig.IsBiomeOverrideEnabled = true;
+            MapConfig.IsBiomeOverrideEnabled = previousOverrideEnabled;
         }
         finally
         {
             _isApplyingBiome = false;
+        }
+    }
+
+    private static Dictionary<HexCoordinates, List<Terrain>> CaptureTerrains(IBattleMap map) =>
+        map.GetHexes().ToDictionary(hex => hex.Coordinates, hex => hex.GetTerrains().ToList());
+
+    private static void RestoreTerrains(IBattleMap map, Dictionary<HexCoordinates, List<Terrain>> terrainsByHex)
+    {
+        foreach (var hex in map.GetHexes())
+        {
+            if (terrainsByHex.TryGetValue(hex.Coordinates, out var terrains))
+                hex.ReplaceTerrains(terrains);
         }
     }
 
@@ -356,18 +424,18 @@ public class NewMapViewModel : BaseViewModel
     private void OnMapConfigPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_isApplyingBiome) return;
-        _biomeSelectionVersion++;
 
         if (e.PropertyName is nameof(MapConfigViewModel.SelectedTabIndex)
             or nameof(MapConfigViewModel.SelectedMap))
         {
+            _biomeSelectionVersion++;
             _userSelectedBiome = null;
-            _confirmedRestrictedBiomeId = null;
             SyncSelectionForBiome(MapConfig.Map?.Biome);
             return;
         }
 
         if (e.PropertyName != nameof(MapConfigViewModel.Map)) return;
+        _biomeSelectionVersion++;
         HandleMapChanged();
     }
 
@@ -390,7 +458,6 @@ public class NewMapViewModel : BaseViewModel
         if (!targetBiome.IsAvailable)
         {
             _userSelectedBiome = null;
-            _confirmedRestrictedBiomeId = null;
             SyncSelectionForBiome(map.Biome);
             return;
         }
@@ -399,13 +466,8 @@ public class NewMapViewModel : BaseViewModel
         var unsupportedTerrains = MapBiomeService.GetUnsupportedTerrains(map, supportedTerrains);
         if (unsupportedTerrains.Count > 0)
         {
-            if (!string.Equals(_confirmedRestrictedBiomeId, targetBiome.Id, StringComparison.Ordinal))
-            {
-                SelectBiomeAsync(targetBiome).SafeFireAndForget(ex => LogError(_logger, ex, "Failed to apply biome"));
-                return;
-            }
-
-            MapBiomeService.ReplaceUnsupportedTerrains(map, supportedTerrains);
+            SelectBiomeAsync(targetBiome).SafeFireAndForget(ex => LogError(_logger, ex, "Failed to apply biome"));
+            return;
         }
 
         ApplySharedBiomeSelection(targetBiome, enabled: true);

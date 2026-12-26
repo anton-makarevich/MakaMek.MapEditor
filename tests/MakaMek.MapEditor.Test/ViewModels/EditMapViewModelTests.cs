@@ -149,6 +149,25 @@ public class EditMapViewModelTests
     }
 
     [Fact]
+    public async Task Initialize_WhenPreviousHexWasSelected_ClearsSelectionAndDoesNotMutateOldHex()
+    {
+        var firstMap = CreateMap(3, 3);
+        var selectedHex = new Hex(new HexCoordinates(1, 1));
+        selectedHex.AddTerrain(new ClearTerrain());
+        firstMap.AddHex(selectedHex);
+        _sut.Initialize(firstMap);
+        _sut.SelectedTool = _sut.AvailableTools.First(tool => tool.Type == ToolType.Cursor);
+        _sut.HandleHexSelection(selectedHex);
+
+        _sut.Initialize(CreateMap(3, 3));
+        await _sut.RaiseLevelCommand.ExecuteAsync();
+
+        _sut.HexViewModel.ShouldBeNull();
+        _sut.IsHexInfoVisible.ShouldBeFalse();
+        selectedHex.Level.ShouldBe(0);
+    }
+
+    [Fact]
     public void Initialize_ShouldLoadAllConcreteTerrainTypes()
     {
         var map = CreateMap(1, 1);
@@ -2150,12 +2169,19 @@ public class EditMapViewModelTests
     {
         const string biomeId = "makamek.biomes.grasslands";
         SetupBiome(biomeId, "Grasslands", null);
-        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([biomeId]));
+        var biomes = new TaskCompletionSource<IEnumerable<string>>();
+        _assetService.GetLoadedBiomes().Returns(biomes.Task);
         var map = CreateMap(3, 3, biomeId);
         _sut.Initialize(map);
+        _assetService.ClearReceivedCalls();
 
         _sut.AttachHandlers();
-        await _sut.LoadBiomesAsync();
+        _ = _assetService.Received(1).GetLoadedBiomes();
+
+        var load = _sut.LoadBiomesAsync();
+        biomes.SetResult([biomeId]);
+        await load;
+        await _assetService.Received(1).GetLoadedBiomes();
 
         _sut.BiomeOptions.Select(option => option.Id).ShouldContain(biomeId);
         _sut.SelectedBiome.ShouldNotBeNull();

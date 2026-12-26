@@ -20,15 +20,49 @@ public partial class EditMapView : BaseView<EditMapViewModel>
         InitializeComponent();
     }
 
+    private EditMapViewModel? _subscribedViewModel;
+
     protected override void OnViewModelSet()
     {
         base.OnViewModelSet();
+        UnsubscribeFromViewModel();
         if (ViewModel == null) return;
         ViewModel.CaptureMap = CaptureViewMap;
+        SubscribeToViewModel();
+        RenderMap();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        SubscribeToViewModel();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        UnsubscribeFromViewModel();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void SubscribeToViewModel()
+    {
+        if (ViewModel == null || ReferenceEquals(_subscribedViewModel, ViewModel)) return;
+        UnsubscribeFromViewModel();
+        _subscribedViewModel = ViewModel;
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         ViewModel.HexUpdated += OnHexUpdated;
         SettingsPanelControl.ExportPdfClicked += OnExportPdfClicked;
-        RenderMap();
+    }
+
+    private void UnsubscribeFromViewModel()
+    {
+        if (_subscribedViewModel != null)
+        {
+            _subscribedViewModel.PropertyChanged -= ViewModel_PropertyChanged;
+            _subscribedViewModel.HexUpdated -= OnHexUpdated;
+        }
+        _subscribedViewModel = null;
+        SettingsPanelControl.ExportPdfClicked -= OnExportPdfClicked;
     }
 
     private void OnHexUpdated(Hex hex)

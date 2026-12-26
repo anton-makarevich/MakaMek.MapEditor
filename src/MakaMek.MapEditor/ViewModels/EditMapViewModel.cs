@@ -352,6 +352,9 @@ public class EditMapViewModel : BaseViewModel
     public virtual void Initialize(IBattleMap map)
     {
         _biomeSelectionVersion++;
+        IsHexInfoVisible = false;
+        HexViewModel = null;
+        _currentHex = null;
         Map = map;
         EnsureCurrentBiomeOption();
         UpdateCurrentBiomeName();
