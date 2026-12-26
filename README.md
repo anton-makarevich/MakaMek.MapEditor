@@ -1,6 +1,6 @@
 # MakaMek.MapEditor
 
-A cross-platform standalone map editor for [MakaMek](https://github.com/anton-makarevich/MakaMek), built with .NET 10 and AvaloniaUI.
+A cross-platform standalone map editor for [MakaMek](https://github.com/anton-makarevich/MakaMek), built with .NET 11 and AvaloniaUI.
 
 ## Overview
 
@@ -16,7 +16,7 @@ MakaMek.MapEditor is a dedicated tool for creating and editing maps to be used w
 
 ## Technology Stack
 
-- .NET 10
+- .NET 11
 - AvaloniaUI for cross-platform UI
 
 ## Project Status
@@ -35,7 +35,7 @@ MakaMek.MapEditor is a dedicated tool for creating and editing maps to be used w
 
 ### Prerequisites
 
-- .NET 10 SDK
+- .NET 11 SDK
 - Your favorite IDE (Visual Studio, Rider or VS Code)
 
 ### Building

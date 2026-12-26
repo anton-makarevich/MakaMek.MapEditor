@@ -19,12 +19,12 @@
         once per format to produce both. Signed APKs are emitted as *-Signed.apk.
 
         Reproducibility: the .NET SDK is pinned in /global.json. Verified against
-        .NET Android workload 36.1.69, Android SDK build-tools 36.1.0 and
-        platforms;android-36.
+        .NET Android workload 37.2.31, Android SDK build-tools 37.0.0 and
+        platforms;android-37.0.
     -->
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <TargetFramework>net10.0-android</TargetFramework>
+        <TargetFramework>net11.0-android</TargetFramework>
         <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
         <AndroidTargetSdkVersion>36</AndroidTargetSdkVersion>
         <Nullable>enable</Nullable>
@@ -56,8 +56,8 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Avalonia.Android" Version="12.1.6" />
-        <PackageReference Include="Sanet.MVVM.ExternalNavigation.Android" Version="1.7.1" />
+        <PackageReference Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
+        <PackageReference Include="Sanet.MVVM.ExternalNavigation.Android" Version="1.7.3" />
         <PackageReference Include="Xamarin.AndroidX.Core.SplashScreen" Version="1.2.0.3" />
         <PackageReference Include="Xamarin.AndroidX.Core.Core.Ktx" Version="1.19.1" ExcludeAssets="all" />
         <PackageReference Include="Xamarin.AndroidX.ResourceInspection.Annotation" Version="1.0.1.25" />
