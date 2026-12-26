@@ -5,6 +5,8 @@ using AsyncAwaitBestPractices;
 using AsyncAwaitBestPractices.MVVM;
 using Microsoft.Extensions.Logging;
 using Sanet.Localization;
+using Sanet.MakaMek.Map.Models;
+using Sanet.MakaMek.Map.Models.Terrains;
 using Sanet.MakaMek.MapEditor.Services;
 using Sanet.MakaMek.Presentation.ViewModels;
 using Sanet.MakaMek.Presentation.ViewModels.Maps;
@@ -24,6 +26,9 @@ public class NewMapViewModel : BaseViewModel
     private bool _isSyncingBiomeSelection;
     private bool _isSubscribed;
     private Task? _biomeLoadTask;
+    private readonly object _biomeSelectionQueueLock = new();
+    private Task _biomeSelectionQueue = Task.CompletedTask;
+    private int _biomeSelectionVersion;
 
     public NewMapViewModel(
         MapConfigViewModel mapConfig,
@@ -153,9 +158,27 @@ public class NewMapViewModel : BaseViewModel
     /// shared map config directly; restricted selections that would drop terrains ask for
     /// confirmation and replace unsupported terrains with Clear when confirmed.
     /// </summary>
-    public async Task<bool> SelectBiomeAsync(BiomeOption? option)
+    public Task<bool> SelectBiomeAsync(BiomeOption? option)
     {
-        if (option == null || !option.IsAvailable || string.IsNullOrWhiteSpace(option.Id))
+        var version = ++_biomeSelectionVersion;
+        lock (_biomeSelectionQueueLock)
+        {
+            var previous = _biomeSelectionQueue;
+            var selection = RunQueuedBiomeSelectionAsync(previous, option, version);
+            _biomeSelectionQueue = selection;
+            return selection;
+        }
+    }
+
+    private async Task<bool> RunQueuedBiomeSelectionAsync(Task previous, BiomeOption? option, int version)
+    {
+        await previous;
+        return await SelectBiomeCoreAsync(option, version);
+    }
+
+    private async Task<bool> SelectBiomeCoreAsync(BiomeOption? option, int version)
+    {
+        if (version != _biomeSelectionVersion || option is not { IsAvailable: true } || string.IsNullOrWhiteSpace(option.Id))
         {
             NotifyPropertyChanged(nameof(SelectedBiome));
             return false;
@@ -164,25 +187,15 @@ public class NewMapViewModel : BaseViewModel
         var previousOverrideEnabled = MapConfig.IsBiomeOverrideEnabled;
         var previousSharedSelection = MapConfig.SelectedBiome;
         if (previousOverrideEnabled)
-        {
-            _isApplyingBiome = true;
-            try
-            {
-                MapConfig.IsBiomeOverrideEnabled = false;
-            }
-            finally
-            {
-                _isApplyingBiome = false;
-            }
-        }
+            SetBiomeOverrideEnabled(false);
 
         var sourceMap = MapConfig.Map;
         if (sourceMap == null)
         {
             _userSelectedBiome = option;
             _confirmedRestrictedBiomeId = null;
+            ApplySharedBiomeSelection(option, enabled: true);
             SyncSelectedBiome(option);
-            RestoreSharedOverride(previousOverrideEnabled, previousSharedSelection);
             return true;
         }
 
@@ -197,32 +210,19 @@ public class NewMapViewModel : BaseViewModel
 
         var supportedTerrains = _biomeService.GetSupportedTerrains(option.Id);
         var unsupportedTerrains = MapBiomeService.GetUnsupportedTerrains(sourceMap, supportedTerrains);
-        if (unsupportedTerrains.Count > 0)
+        if (unsupportedTerrains.Count > 0 &&
+            !await ConfirmBiomeChangeAsync(option, sourceMap, supportedTerrains, unsupportedTerrains))
         {
-            var unsupportedNames = string.Join(", ",
-                unsupportedTerrains.Select(id => _localizationService.GetString($"Terrain_{id}")));
-            var affectedHexCount = MapBiomeService.CountUnsupportedHexes(sourceMap, supportedTerrains);
-            var message = string.Format(
-                CultureInfo.CurrentCulture,
-                _localizationService.GetString("EditMap_ChangeBiomeConfirmMessage"),
-                option.Name,
-                unsupportedNames,
-                affectedHexCount);
-            var yesAction = new UiAction { Title = _localizationService.GetString("Dialog_Yes") };
-            var noAction = new UiAction { Title = _localizationService.GetString("Dialog_No") };
+            RestoreSharedOverride(previousOverrideEnabled, previousSharedSelection);
+            NotifyPropertyChanged(nameof(SelectedBiome));
+            return false;
+        }
 
-            var selectedAction = await NavigationService.AskForActionAsync(
-                _localizationService.GetString("EditMap_ChangeBiomeConfirmTitle"),
-                message,
-                yesAction,
-                noAction);
-
-            if (selectedAction != yesAction)
-            {
-                RestoreSharedOverride(previousOverrideEnabled, previousSharedSelection);
-                NotifyPropertyChanged(nameof(SelectedBiome));
-                return false;
-            }
+        if (IsBiomeSelectionStale(version, sourceMap))
+        {
+            RestoreSharedOverride(previousOverrideEnabled, previousSharedSelection);
+            NotifyPropertyChanged(nameof(SelectedBiome));
+            return false;
         }
 
         _userSelectedBiome = option;
@@ -233,6 +233,49 @@ public class NewMapViewModel : BaseViewModel
         ApplySharedBiomeSelection(option, enabled: true);
         SyncSelectedBiome(option);
         return true;
+    }
+
+    private async Task<bool> ConfirmBiomeChangeAsync(
+        BiomeOption option,
+        IBattleMap sourceMap,
+        IReadOnlySet<MakaMekTerrains>? supportedTerrains,
+        IReadOnlyList<MakaMekTerrains> unsupportedTerrains)
+    {
+        var unsupportedNames = string.Join(", ",
+            unsupportedTerrains.Select(id => _localizationService.GetString($"Terrain_{id}")));
+        var affectedHexCount = MapBiomeService.CountUnsupportedHexes(sourceMap, supportedTerrains);
+        var message = string.Format(
+            CultureInfo.CurrentCulture,
+            _localizationService.GetString("EditMap_ChangeBiomeConfirmMessage"),
+            option.Name,
+            unsupportedNames,
+            affectedHexCount);
+        var yesAction = new UiAction { Title = _localizationService.GetString("Dialog_Yes") };
+        var noAction = new UiAction { Title = _localizationService.GetString("Dialog_No") };
+
+        var selectedAction = await NavigationService.AskForActionAsync(
+            _localizationService.GetString("EditMap_ChangeBiomeConfirmTitle"),
+            message,
+            yesAction,
+            noAction);
+
+        return selectedAction == yesAction;
+    }
+
+    private bool IsBiomeSelectionStale(int version, IBattleMap sourceMap) =>
+        version != _biomeSelectionVersion || !ReferenceEquals(MapConfig.Map, sourceMap);
+
+    private void SetBiomeOverrideEnabled(bool enabled)
+    {
+        _isApplyingBiome = true;
+        try
+        {
+            MapConfig.IsBiomeOverrideEnabled = enabled;
+        }
+        finally
+        {
+            _isApplyingBiome = false;
+        }
     }
 
     private void ApplySharedBiomeSelection(BiomeOption option, bool enabled)
@@ -305,6 +348,7 @@ public class NewMapViewModel : BaseViewModel
     private void OnMapConfigPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_isApplyingBiome) return;
+        _biomeSelectionVersion++;
 
         if (e.PropertyName is nameof(MapConfigViewModel.SelectedTabIndex)
             or nameof(MapConfigViewModel.SelectedMap))
@@ -354,16 +398,7 @@ public class NewMapViewModel : BaseViewModel
             MapBiomeService.ReplaceUnsupportedTerrains(map, supportedTerrains);
         }
 
-        _isApplyingBiome = true;
-        try
-        {
-            MapConfig.SelectedBiome = targetBiome;
-            MapConfig.IsBiomeOverrideEnabled = true;
-        }
-        finally
-        {
-            _isApplyingBiome = false;
-        }
+        ApplySharedBiomeSelection(targetBiome, enabled: true);
         SyncSelectedBiome(targetBiome);
     }
 

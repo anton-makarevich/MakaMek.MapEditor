@@ -45,6 +45,9 @@ public class EditMapViewModel : BaseViewModel
     public ObservableCollection<BiomeOption> BiomeOptions { get; } = [];
 
     private Task? _biomeLoadTask;
+    private readonly object _biomeSelectionQueueLock = new();
+    private Task _biomeSelectionQueue = Task.CompletedTask;
+    private int _biomeSelectionVersion;
     private bool _isSyncingBiomeSelection;
 
     public BiomeOption? SelectedBiome
@@ -348,6 +351,7 @@ public class EditMapViewModel : BaseViewModel
 
     public virtual void Initialize(IBattleMap map)
     {
+        _biomeSelectionVersion++;
         Map = map;
         EnsureCurrentBiomeOption();
         UpdateCurrentBiomeName();
@@ -410,50 +414,48 @@ public class EditMapViewModel : BaseViewModel
     /// that cannot represent every terrain on the map ask for confirmation and replace unsupported
     /// terrains with Clear when confirmed.
     /// </summary>
-    public async Task<bool> SelectBiomeAsync(BiomeOption? option)
+    public Task<bool> SelectBiomeAsync(BiomeOption? option)
     {
-        if (option == null || Map == null)
+        var version = ++_biomeSelectionVersion;
+        lock (_biomeSelectionQueueLock)
+        {
+            var previous = _biomeSelectionQueue;
+            var selection = RunQueuedBiomeSelectionAsync(previous, option, version);
+            _biomeSelectionQueue = selection;
+            return selection;
+        }
+    }
+
+    private async Task<bool> RunQueuedBiomeSelectionAsync(Task previous, BiomeOption? option, int version)
+    {
+        await previous;
+        return await SelectBiomeCoreAsync(option, version);
+    }
+
+    private async Task<bool> SelectBiomeCoreAsync(BiomeOption? option, int version)
+    {
+        var sourceMap = Map;
+        if (!IsValidBiomeSelection(option, sourceMap, version))
         {
             NotifyPropertyChanged(nameof(SelectedBiome));
             return false;
         }
 
-        if (!option.IsAvailable || string.IsNullOrWhiteSpace(option.Id))
+        var targetOption = option!;
+        var currentMap = sourceMap!;
+        if (string.Equals(targetOption.Id, currentMap.Biome, StringComparison.Ordinal))
         {
-            NotifyPropertyChanged(nameof(SelectedBiome));
-            return false;
-        }
-
-        if (string.Equals(option.Id, Map.Biome, StringComparison.Ordinal))
-        {
-            SyncSelectedBiome(option);
+            SyncSelectedBiome(targetOption);
             UpdateCurrentBiomeName();
             return true;
         }
 
-        var supportedTerrains = _biomeService.GetSupportedTerrains(option.Id);
-        var unsupportedTerrains = MapBiomeService.GetUnsupportedTerrains(Map, supportedTerrains);
+        var supportedTerrains = _biomeService.GetSupportedTerrains(targetOption.Id);
+        var unsupportedTerrains = MapBiomeService.GetUnsupportedTerrains(currentMap, supportedTerrains);
         if (unsupportedTerrains.Count > 0)
         {
-            var unsupportedNames = string.Join(", ",
-                unsupportedTerrains.Select(id => LocalizationService.GetString($"Terrain_{id}")));
-            var affectedHexCount = MapBiomeService.CountUnsupportedHexes(Map, supportedTerrains);
-            var message = string.Format(
-                CultureInfo.CurrentCulture,
-                LocalizationService.GetString("EditMap_ChangeBiomeConfirmMessage"),
-                option.Name,
-                unsupportedNames,
-                affectedHexCount);
-            var yesAction = new UiAction { Title = LocalizationService.GetString("Dialog_Yes") };
-            var noAction = new UiAction { Title = LocalizationService.GetString("Dialog_No") };
-
-            var selectedAction = await NavigationService.AskForActionAsync(
-                LocalizationService.GetString("EditMap_ChangeBiomeConfirmTitle"),
-                message,
-                yesAction,
-                noAction);
-
-            if (selectedAction != yesAction)
+            var confirmed = await ConfirmBiomeChangeAsync(targetOption, currentMap, supportedTerrains, unsupportedTerrains);
+            if (!confirmed || IsBiomeSelectionStale(version, currentMap))
             {
                 NotifyPropertyChanged(nameof(SelectedBiome));
                 return false;
@@ -463,11 +465,11 @@ public class EditMapViewModel : BaseViewModel
         IBattleMap newMap;
         try
         {
-            newMap = _biomeService.CreateWithBiome(Map, option.Id, supportedTerrains);
+            newMap = _biomeService.CreateWithBiome(currentMap, targetOption.Id, supportedTerrains);
         }
         catch (Exception ex)
         {
-            LogError(Logger, ex, $"Failed to change biome to {option.Id}");
+            LogError(Logger, ex, $"Failed to change biome to {targetOption.Id}");
             NotifyPropertyChanged(nameof(SelectedBiome));
             return false;
         }
@@ -487,12 +489,48 @@ public class EditMapViewModel : BaseViewModel
             }
         }
 
-        SyncSelectedBiome(option);
+        SyncSelectedBiome(targetOption);
         UpdateCurrentBiomeName();
         RefreshToolsForBiome();
         NotifyHexInfoPropertiesChanged();
         return true;
     }
+
+    private async Task<bool> ConfirmBiomeChangeAsync(
+        BiomeOption option,
+        IBattleMap sourceMap,
+        IReadOnlySet<MakaMekTerrains>? supportedTerrains,
+        IReadOnlyList<MakaMekTerrains> unsupportedTerrains)
+    {
+        var unsupportedNames = string.Join(", ",
+            unsupportedTerrains.Select(id => LocalizationService.GetString($"Terrain_{id}")));
+        var affectedHexCount = MapBiomeService.CountUnsupportedHexes(sourceMap, supportedTerrains);
+        var message = string.Format(
+            CultureInfo.CurrentCulture,
+            LocalizationService.GetString("EditMap_ChangeBiomeConfirmMessage"),
+            option.Name,
+            unsupportedNames,
+            affectedHexCount);
+        var yesAction = new UiAction { Title = LocalizationService.GetString("Dialog_Yes") };
+        var noAction = new UiAction { Title = LocalizationService.GetString("Dialog_No") };
+
+        var selectedAction = await NavigationService.AskForActionAsync(
+            LocalizationService.GetString("EditMap_ChangeBiomeConfirmTitle"),
+            message,
+            yesAction,
+            noAction);
+
+        return selectedAction == yesAction;
+    }
+
+    private bool IsBiomeSelectionStale(int version, IBattleMap sourceMap) =>
+        version != _biomeSelectionVersion || !ReferenceEquals(Map, sourceMap);
+
+    private bool IsValidBiomeSelection(BiomeOption? option, IBattleMap? sourceMap, int version) =>
+        version == _biomeSelectionVersion &&
+        option is { IsAvailable: true } &&
+        !string.IsNullOrWhiteSpace(option.Id) &&
+        sourceMap != null;
 
     private void SyncSelectedBiome(BiomeOption? option)
     {

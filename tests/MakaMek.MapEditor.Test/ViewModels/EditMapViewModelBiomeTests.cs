@@ -578,4 +578,36 @@ public class EditMapViewModelBiomeTests
         _sut.SelectedBiome.Id.ShouldBe(GrasslandsId);
         _sut.CurrentBiomeName.ShouldBe(GrasslandsId);
     }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenNewerSelectionQueued_IgnoresStaleConfirmation()
+    {
+        SetupSupported(GrasslandsId, null);
+        SetupSupported(DesertId, DesertTerrains);
+        SetupSupported(SnowId, null);
+        var map = CreateMap(5, 4);
+        AddHex(map, 1, 1, 2, new LightWoodsTerrain());
+        _sut.Initialize(map);
+
+        TaskCompletionSource<UiAction?> confirmation = new();
+        _navigationService.AskForActionAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<UiAction>(),
+                Arg.Any<UiAction>())
+            .Returns(confirmation.Task);
+
+        var first = _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains));
+        var second = _sut.SelectBiomeAsync(new BiomeOption(SnowId, "Snow", true, null));
+        confirmation.SetResult(new UiAction { Title = "Dialog_Yes" });
+
+        (await first).ShouldBeFalse();
+        (await second).ShouldBeTrue();
+        _sut.Map.ShouldNotBeNull();
+        _sut.Map.Biome.ShouldBe(SnowId);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(SnowId);
+        _sut.CurrentBiomeName.ShouldBe("Snow");
+        _sut.AvailableTerrains.Count.ShouldBe(7);
+    }
 }

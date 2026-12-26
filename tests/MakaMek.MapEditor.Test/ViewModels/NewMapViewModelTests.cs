@@ -471,7 +471,7 @@ public class NewMapViewModelTests
     }
 
     [Fact]
-    public async Task SelectBiomeAsync_WhenNoSourceMap_ShouldSelectBiomeAndRestoreOverride()
+    public async Task SelectBiomeAsync_WhenNoSourceMap_ShouldApplyChosenBiomeToSharedConfig()
     {
         SetupBiome(GrasslandsId, "Grasslands", null);
         SetupBiome(DesertId, "Desert", DesertTerrains);
@@ -490,7 +490,7 @@ public class NewMapViewModelTests
         _sut.SelectedBiome.Id.ShouldBe(DesertId);
         _sut.MapConfig.IsBiomeOverrideEnabled.ShouldBeTrue();
         _sut.MapConfig.SelectedBiome.ShouldNotBeNull();
-        _sut.MapConfig.SelectedBiome.Id.ShouldBe(GrasslandsId);
+        _sut.MapConfig.SelectedBiome.Id.ShouldBe(DesertId);
     }
 
     [Fact]
@@ -682,5 +682,39 @@ public class NewMapViewModelTests
         _sut.SelectedBiome.Id.ShouldBe(DesertId);
         await _navigationService.DidNotReceiveWithAnyArgs()
             .AskForActionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<UiAction>(), Arg.Any<UiAction>());
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenNewerSelectionQueued_IgnoresStaleConfirmation()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        SetupBiome(SnowId, "Snow", null);
+        _assetService.GetLoadedBiomes().Returns(
+            Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId, SnowId]));
+        SetupBiomeFactoryPassThrough();
+        SelectMap(CreateMap(GrasslandsId, (1, 1, 0, [new ClearTerrain(), new LightWoodsTerrain()])));
+        await _sut.LoadBiomesAsync();
+
+        TaskCompletionSource<UiAction?> confirmation = new();
+        _navigationService.AskForActionAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<UiAction>(),
+                Arg.Any<UiAction>())
+            .Returns(confirmation.Task);
+
+        var first = _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains));
+        var second = _sut.SelectBiomeAsync(new BiomeOption(SnowId, "Snow", true, null));
+        confirmation.SetResult(new UiAction { Title = "Dialog_Yes" });
+
+        (await first).ShouldBeFalse();
+        (await second).ShouldBeTrue();
+        _sut.MapConfig.Map.ShouldNotBeNull();
+        _sut.MapConfig.Map.Biome.ShouldBe(SnowId);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(SnowId);
+        _sut.MapConfig.SelectedBiome.ShouldNotBeNull();
+        _sut.MapConfig.SelectedBiome.Id.ShouldBe(SnowId);
     }
 }
