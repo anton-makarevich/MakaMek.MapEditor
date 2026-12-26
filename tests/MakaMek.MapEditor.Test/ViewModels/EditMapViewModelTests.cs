@@ -2112,4 +2112,213 @@ public class EditMapViewModelTests
 
         _sut.ActiveEditMode.ShouldBe(ToolType.RoadBridge);
     }
+
+    // --- Biome tests ---
+
+    private void SetupBiome(string biomeId, string name, IReadOnlySet<MakaMekTerrains>? supportedTerrains)
+    {
+        _assetService.GetBiomeManifest(biomeId).Returns(new Sanet.MakaMek.Assets.Models.Terrains.BiomeManifest
+        {
+            Id = biomeId,
+            Name = name,
+            SupportedTerrains = supportedTerrains
+        });
+        _assetService.TryGetSupportedTerrains(biomeId, out Arg.Any<IReadOnlySet<MakaMekTerrains>?>())
+            .Returns(callInfo =>
+            {
+                callInfo[1] = supportedTerrains;
+                return true;
+            });
+    }
+
+    private void SetupConfirmation(bool confirm)
+    {
+        var selectedAction = new UiAction
+        {
+            Title = confirm ? "Dialog_Yes" : "Dialog_No"
+        };
+        _navigationService.AskForActionAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<UiAction>(),
+                Arg.Any<UiAction>())
+            .Returns(selectedAction);
+    }
+
+    [Fact]
+    public async Task AttachHandlers_ShouldLoadBiomesAndSelectCurrentBiome()
+    {
+        const string biomeId = "makamek.biomes.grasslands";
+        SetupBiome(biomeId, "Grasslands", null);
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([biomeId]));
+        var map = CreateMap(3, 3, biomeId);
+        _sut.Initialize(map);
+
+        _sut.AttachHandlers();
+        await _sut.LoadBiomesAsync();
+
+        _sut.BiomeOptions.Select(option => option.Id).ShouldContain(biomeId);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(biomeId);
+        _sut.CurrentBiomeName.ShouldBe("Grasslands");
+    }
+
+    [Fact]
+    public async Task LoadBiomesAsync_WhenCalledConcurrently_ShouldAwaitSameLoad()
+    {
+        var tcs = new TaskCompletionSource<IEnumerable<string>>();
+        _assetService.GetLoadedBiomes().Returns(tcs.Task);
+
+        var first = _sut.LoadBiomesAsync();
+        var second = _sut.LoadBiomesAsync();
+
+        tcs.SetResult(Array.Empty<string>());
+        await Task.WhenAll(first, second);
+
+        await _assetService.Received(1).GetLoadedBiomes();
+    }
+
+    [Fact]
+    public async Task LoadBiomesAsync_WhenMapIsNull_ShouldSetCurrentBiomeNameEmpty()
+    {
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>(Array.Empty<string>()));
+
+        await _sut.LoadBiomesAsync();
+
+        _sut.CurrentBiomeName.ShouldBe(string.Empty);
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenOptionIsNull_ShouldReturnFalse()
+    {
+        var map = CreateMap(3, 3);
+        _sut.Initialize(map);
+
+        var result = await _sut.SelectBiomeAsync(null);
+
+        result.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenMapIsNull_ShouldReturnFalse()
+    {
+        var option = new Sanet.MakaMek.Presentation.ViewModels.Maps.BiomeOption("id", "Name");
+
+        var result = await _sut.SelectBiomeAsync(option);
+
+        result.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenOptionUnavailable_ShouldReturnFalse()
+    {
+        var map = CreateMap(3, 3);
+        _sut.Initialize(map);
+        var option = new Sanet.MakaMek.Presentation.ViewModels.Maps.BiomeOption("id", "Name", isAvailable: false);
+
+        var result = await _sut.SelectBiomeAsync(option);
+
+        result.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenSameBiome_ShouldReturnTrueAndKeepSelection()
+    {
+        const string biomeId = "makamek.biomes.grasslands";
+        SetupBiome(biomeId, "Grasslands", null);
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([biomeId]));
+        var map = CreateMap(3, 3, biomeId);
+        _sut.Initialize(map);
+        await _sut.LoadBiomesAsync();
+        var option = _sut.BiomeOptions.First(o => o.Id == biomeId);
+
+        var result = await _sut.SelectBiomeAsync(option);
+
+        result.ShouldBeTrue();
+        _sut.SelectedBiome.ShouldBeSameAs(option);
+        _sut.CurrentBiomeName.ShouldBe("Grasslands");
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenCreateWithBiomeThrows_ShouldReturnFalseAndKeepMap()
+    {
+        const string sourceBiome = "makamek.biomes.grasslands";
+        const string targetBiome = "makamek.biomes.desert";
+        SetupBiome(sourceBiome, "Grasslands", null);
+        SetupBiome(targetBiome, "Desert", new HashSet<MakaMekTerrains> { MakaMekTerrains.Clear });
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([sourceBiome, targetBiome]));
+
+        var factory = Substitute.For<IBattleMapFactory>();
+        factory.CreateWithBiome(Arg.Any<IBattleMap>(), Arg.Any<string>())
+            .Returns(_ => throw new InvalidOperationException("boom"));
+        var biomeService = new MapBiomeService(_assetService, factory);
+        var sut = new EditMapViewModel(_fileService, _pdfExportService, _assetService, _localizationService,
+            _logger, _bitmaskService, _scheduler, biomeService);
+        sut.SetNavigationService(_navigationService);
+
+        var map = CreateMap(3, 3, sourceBiome);
+        sut.Initialize(map);
+        await sut.LoadBiomesAsync();
+
+        var result = await sut.SelectBiomeAsync(new Sanet.MakaMek.Presentation.ViewModels.Maps.BiomeOption(
+            targetBiome, "Desert", true, new HashSet<MakaMekTerrains> { MakaMekTerrains.Clear }));
+
+        result.ShouldBeFalse();
+        sut.Map.ShouldBeSameAs(map);
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenSelectedHexMissingInNewMap_ShouldClearHexInfo()
+    {
+        const string sourceBiome = "makamek.biomes.grasslands";
+        const string targetBiome = "makamek.biomes.snow";
+        SetupBiome(sourceBiome, "Grasslands", null);
+        SetupBiome(targetBiome, "Snow", null);
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([sourceBiome, targetBiome]));
+
+        var sourceMap = CreateMap(3, 3, sourceBiome);
+        var selectedHex = new Hex(new HexCoordinates(1, 1));
+        selectedHex.AddTerrain(new ClearTerrain());
+        sourceMap.AddHex(selectedHex);
+        _sut.Initialize(sourceMap);
+        await _sut.LoadBiomesAsync();
+        SelectHexViaCursor(_sut, selectedHex);
+        _sut.IsHexInfoVisible.ShouldBeTrue();
+
+        var newMap = CreateMap(3, 3, targetBiome); // no hex at 1,1
+        var factory = Substitute.For<IBattleMapFactory>();
+        factory.CreateWithBiome(Arg.Any<IBattleMap>(), Arg.Any<string>()).Returns(newMap);
+        var biomeService = new MapBiomeService(_assetService, factory);
+        var sut = new EditMapViewModel(_fileService, _pdfExportService, _assetService, _localizationService,
+            _logger, _bitmaskService, _scheduler, biomeService);
+        sut.SetNavigationService(_navigationService);
+        sut.Initialize(sourceMap);
+        await sut.LoadBiomesAsync();
+        SelectHexViaCursor(sut, selectedHex);
+
+        var result = await sut.SelectBiomeAsync(new Sanet.MakaMek.Presentation.ViewModels.Maps.BiomeOption(
+            targetBiome, "Snow", true, null));
+
+        result.ShouldBeTrue();
+        sut.HexViewModel.ShouldBeNull();
+        sut.IsHexInfoVisible.ShouldBeFalse();
+        sut.Map.ShouldBeSameAs(newMap);
+    }
+
+    [Fact]
+    public void HandleHexSelection_BridgeTerrain_OnNonWaterHex_ShouldFallbackToRoad()
+    {
+        var map = CreateMap(3, 3);
+        var hex = new Hex(new HexCoordinates(1, 1));
+        hex.AddTerrain(new ClearTerrain());
+        map.AddHex(hex);
+        _sut.Initialize(map);
+        _sut.SelectedTerrain = new BridgeTerrain(2, 60);
+
+        var result = _sut.HandleHexSelection(hex);
+
+        result.ShouldNotBeNull();
+        result.HasTerrain(MakaMekTerrains.Road).ShouldBeTrue();
+        result.HasTerrain(MakaMekTerrains.Bridge).ShouldBeFalse();
+    }
 }
