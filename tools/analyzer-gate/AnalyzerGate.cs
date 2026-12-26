@@ -292,7 +292,7 @@ internal static class Program
         {
             var configFiles = ChangedFiles(repoRoot, baseRef, "CodeMetricsConfig.txt");
             if (configFiles is null) return 1;
-            configChanged = configFiles.Count > 0;
+            configChanged |= configFiles.Count > 0;
 
             var sourceFiles = ChangedFiles(repoRoot, baseRef, "*.cs");
             if (sourceFiles is null) return 1;
@@ -453,11 +453,18 @@ internal static class Program
     private static string? ResolveBase(string repoRoot)
     {
         var requested = Environment.GetEnvironmentVariable("ANALYZER_BASE");
-        var baseRef = string.IsNullOrWhiteSpace(requested) ? DefaultBase : requested;
+        var explicitBase = !string.IsNullOrWhiteSpace(requested);
+        var baseRef = explicitBase ? requested! : DefaultBase;
 
         if (GitRefExists(repoRoot, baseRef))
         {
             return baseRef;
+        }
+
+        if (explicitBase)
+        {
+            Fail($"Base '{baseRef}' not found. Run 'git fetch' or set ANALYZER_BASE to an existing ref.");
+            return null;
         }
 
         Console.Error.WriteLine($"Base '{baseRef}' not found, falling back to 'main'. Run 'git fetch' for an up-to-date diff.");
@@ -499,19 +506,32 @@ internal static class Program
     {
         var output = new List<string>();
         if (!TryCaptureGit(repoRoot, ["diff", "--name-only", "-z", "--diff-filter=D", $"{baseRef}...HEAD", "--", pathSpec], out var committed)
-            || !TryCaptureGit(repoRoot, ["diff", "--name-only", "-z", "--diff-filter=D", "HEAD", "--", pathSpec], out var uncommitted))
+            || !TryCaptureGit(repoRoot, ["diff", "--name-only", "-z", "--diff-filter=D", "HEAD", "--", pathSpec], out var uncommitted)
+            || !TryCaptureGit(repoRoot, ["diff", "--name-status", "-z", "--diff-filter=R", $"{baseRef}...HEAD", "--", pathSpec], out var committedRenames)
+            || !TryCaptureGit(repoRoot, ["diff", "--name-status", "-z", "--diff-filter=R", "HEAD", "--", pathSpec], out var uncommittedRenames))
         {
             return null;
         }
 
         output.AddRange(NullSeparated(committed));
         output.AddRange(NullSeparated(uncommitted));
+        output.AddRange(RenamedFromPaths(committedRenames));
+        output.AddRange(RenamedFromPaths(uncommittedRenames));
         return output
             .Select(NormalizePath)
             .Where(file => !File.Exists(Path.Combine(repoRoot, file)))
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();
+    }
+
+    private static IEnumerable<string> RenamedFromPaths(string text)
+    {
+        var tokens = NullSeparated(text).ToList();
+        for (var index = 0; index + 2 < tokens.Count; index += 3)
+        {
+            if (tokens[index].StartsWith('R')) yield return tokens[index + 1];
+        }
     }
 
     /// <summary>
@@ -748,7 +768,11 @@ internal static class Program
                 var identityScopes = suppressedRule == UnusedUsingRule && coveredUsings.Count > 0
                     ? coveredUsings
                     : covered;
-                if (identityScopes.Count == 0) identityScopes = [NoDeclaration];
+                if (identityScopes.Count == 0)
+                {
+                    var enclosing = EnclosingDeclaration(declarations, start, depth);
+                    identityScopes = enclosing is null ? [NoDeclaration] : [enclosing];
+                }
 
                 foreach (var scope in identityScopes)
                 {
@@ -968,14 +992,17 @@ internal static class Program
         var types = new List<TypeDeclaration>();
         for (var index = 0; index < lines.Count; index++)
         {
-            var typeMatch = TypeDeclarationPattern.Match(lines[index].Text.TrimStart());
+            var (declarationIndex, declarationColumn) = FindDeclarationStart(lines, index);
+            var declarationLine = lines[declarationIndex];
+            var typeMatch = TypeDeclarationPattern.Match(declarationLine.Text[declarationColumn..]);
             if (!typeMatch.Success) continue;
 
             types.Add(new TypeDeclaration(
-                lines[index].Offset,
-                lines[index].Depth,
-                FindScopeEnd(lines, index),
+                declarationLine.Offset,
+                declarationLine.Depth,
+                FindScopeEnd(lines, declarationIndex),
                 typeMatch.Groups["name"].Value));
+            index = declarationIndex;
         }
 
         return types;
@@ -1096,25 +1123,26 @@ internal static class Program
         {
             if (!conditionalStates[index].IsActive) continue;
 
-            var line = lines[index];
-            var strippedDeclaration = StripLeadingAttributes(line.Text);
-            var declarationText = strippedDeclaration.TrimStart();
+            var (declarationIndex, declarationColumn) = FindDeclarationStart(lines, index);
+            if (!conditionalStates[declarationIndex].IsActive) continue;
+
+            var declarationLine = lines[declarationIndex];
+            var declarationText = declarationLine.Text[declarationColumn..];
             var declaration = RecordDeclarationPattern.Match(declarationText);
             if (!declaration.Success) continue;
 
-            var declarationOffset = line.Text.Length - strippedDeclaration.Length
-                + strippedDeclaration.Length - declarationText.Length;
-            var nameStart = line.Offset + declarationOffset + declaration.Groups["name"].Index;
+            var declarationOffset = declarationLine.Offset + declarationColumn;
+            var nameStart = declarationOffset + declaration.Groups["name"].Index;
             var nameEnd = nameStart + declaration.Groups["name"].Length;
             var recordName = declaration.Groups["name"].Value.TrimStart('@');
 
             var parameters = FindRecordPrimaryParameterRange(masked, nameEnd);
             var body = FindRecordBody(masked, parameters?.Close + 1 ?? nameEnd);
-            var recordLine = LineAt(source, line.Offset);
+            var recordLine = LineAt(source, declarationOffset);
             var identity = new RecordIdentity(
                 scope,
-                NamespaceAt(lines, fileNamespace, namespaces, line.Offset),
-                TypePathAt(types, line.Offset, line.Depth),
+                NamespaceAt(lines, fileNamespace, namespaces, declarationOffset),
+                TypePathAt(types, declarationOffset, declarationLine.Depth),
                 recordName,
                 FindRecordGenericArity(masked, nameEnd));
             var members = new List<RecordMemberCandidate>();
@@ -1173,7 +1201,7 @@ internal static class Program
                     if (tail is "=>" or "{") continue;
                     var remainingFields = candidateTrimmed[
                         (memberMatch.Groups["name"].Index + memberMatch.Groups["name"].Length)..];
-                    var fieldParts = SplitTopLevel(remainingFields, ',');
+                    var fieldParts = SplitFieldDeclarators(remainingFields);
                     for (var fieldIndex = 1; fieldIndex < fieldParts.Count; fieldIndex++)
                     {
                         var extraMatch = FieldDeclaratorNamePattern.Match(fieldParts[fieldIndex]);
@@ -1189,6 +1217,7 @@ internal static class Program
             }
 
             records.Add(new ParsedRecord(fileIndex, recordLine, identity, hasCustomEquality, members));
+            index = declarationIndex;
         }
 
         return records;
@@ -1666,6 +1695,41 @@ internal static class Program
         }
 
         return text[index..];
+    }
+
+    private static (int LineIndex, int Column) FindDeclarationStart(IReadOnlyList<SourceLine> lines, int lineIndex)
+    {
+        var index = lineIndex;
+        var column = 0;
+        while (true)
+        {
+            var text = lines[index].Text;
+            while (column < text.Length && char.IsWhiteSpace(text[column])) column++;
+            if (column >= text.Length || text[column] != '[') return (index, column);
+
+            var depth = 0;
+            while (true)
+            {
+                text = lines[index].Text;
+                for (; column < text.Length; column++)
+                {
+                    if (text[column] == '[')
+                    {
+                        depth++;
+                    }
+                    else if (text[column] == ']' && --depth == 0)
+                    {
+                        column++;
+                        break;
+                    }
+                }
+
+                if (depth == 0) break;
+                index++;
+                if (index >= lines.Count) return (lines.Count - 1, lines[^1].Text.Length);
+                column = 0;
+            }
+        }
     }
 
     private static string CutAtTopLevelEquals(string text)
@@ -2384,6 +2448,24 @@ internal static class Program
             if (declaration.Offset >= offset) return declaration.Key;
         }
         return NoDeclaration;
+    }
+
+    private static string? EnclosingDeclaration(IReadOnlyList<Declaration> declarations, int offset, int depth)
+    {
+        Declaration? enclosing = null;
+        foreach (var declaration in declarations)
+        {
+            if (declaration.Offset >= offset) break;
+            if (declaration.Depth >= depth) continue;
+            if (enclosing is null
+                || declaration.Depth > enclosing.Depth
+                || (declaration.Depth == enclosing.Depth && declaration.Offset > enclosing.Offset))
+            {
+                enclosing = declaration;
+            }
+        }
+
+        return enclosing?.Key;
     }
 
     /// <summary>
@@ -3284,6 +3366,89 @@ internal static class Program
     }
 
     private static List<string> SplitArguments(string arguments) => SplitTopLevel(arguments, ',');
+
+    private static List<string> SplitFieldDeclarators(string text)
+    {
+        var parts = new List<string>();
+        var start = 0;
+        var depth = 0;
+        var genericDepth = 0;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (IsLiteralStart(text, index))
+            {
+                var end = MaskLiteral(text, index, new StringBuilder(), maskContent: true);
+                if (end > index)
+                {
+                    index = end - 1;
+                    continue;
+                }
+            }
+
+            switch (text[index])
+            {
+                case '(' or '[' or '{':
+                    depth++;
+                    break;
+                case ')' or ']' or '}':
+                    depth--;
+                    break;
+                case '<' when depth == 0 && IsGenericArgumentStart(text, index):
+                    genericDepth++;
+                    break;
+                case '>' when depth == 0 && genericDepth > 0:
+                    genericDepth--;
+                    break;
+                case ',' when depth == 0 && genericDepth == 0:
+                    parts.Add(text[start..index]);
+                    start = index + 1;
+                    break;
+            }
+        }
+
+        parts.Add(text[start..]);
+        return parts;
+    }
+
+    private static bool IsGenericArgumentStart(string text, int start)
+    {
+        var angleDepth = 0;
+        for (var index = start; index < text.Length; index++)
+        {
+            var character = text[index];
+            if (character == '<')
+            {
+                angleDepth++;
+                continue;
+            }
+
+            if (character == '>')
+            {
+                angleDepth--;
+                if (angleDepth == 0)
+                {
+                    var next = index + 1;
+                    while (next < text.Length && char.IsWhiteSpace(text[next])) next++;
+                    return next >= text.Length || IsGenericArgumentContinuation(text[next]);
+                }
+
+                continue;
+            }
+
+            if (!IsGenericArgumentCharacter(character)) return false;
+        }
+
+        return false;
+    }
+
+    private static bool IsGenericArgumentCharacter(char character) =>
+        char.IsLetterOrDigit(character)
+        || char.IsWhiteSpace(character)
+        || character is '_' or '@' or '.' or ',' or '?' or ':' or '(' or ')' or '[' or ']' or '*';
+
+    private static bool IsGenericArgumentContinuation(char character) =>
+        char.IsLetterOrDigit(character)
+        || character is '_' or '@' or '(' or ')' or '.' or ',' or ';' or '[' or ']' or '{' or '}' or '?' or '>';
 
     /// <summary>
     /// Splits at a separator that appears outside parentheses/brackets/braces and string literals.
