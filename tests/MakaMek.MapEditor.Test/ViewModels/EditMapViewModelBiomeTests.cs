@@ -610,4 +610,32 @@ public class EditMapViewModelBiomeTests
         _sut.CurrentBiomeName.ShouldBe("Snow");
         _sut.AvailableTerrains.Count.ShouldBe(7);
     }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenPreviousSelectionFails_QueueRecoversForNextSelection()
+    {
+        SetupSupported(GrasslandsId, null);
+        SetupSupported(DesertId, DesertTerrains);
+        SetupSupported(SnowId, null);
+        var map = CreateMap(5, 4);
+        AddHex(map, 1, 1, 0, new LightWoodsTerrain());
+        _sut.Initialize(map);
+        _navigationService.When(nav => nav.AskForActionAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<UiAction>(),
+                Arg.Any<UiAction>()))
+            .Do(_ => throw new InvalidOperationException("dialog failed"));
+
+        var failed = _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains));
+        await Should.ThrowAsync<InvalidOperationException>(() => failed);
+
+        var result = await _sut.SelectBiomeAsync(new BiomeOption(SnowId, "Snow", true, null));
+
+        result.ShouldBeTrue();
+        _sut.Map.ShouldNotBeNull();
+        _sut.Map.Biome.ShouldBe(SnowId);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(SnowId);
+    }
 }

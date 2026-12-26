@@ -172,7 +172,15 @@ public class NewMapViewModel : BaseViewModel
 
     private async Task<bool> RunQueuedBiomeSelectionAsync(Task previous, BiomeOption? option, int version)
     {
-        await previous;
+        try
+        {
+            await previous;
+        }
+        catch (Exception ex)
+        {
+            LogError(_logger, ex, "Failed to apply previous biome selection");
+        }
+
         return await SelectBiomeCoreAsync(option, version);
     }
 
@@ -381,6 +389,8 @@ public class NewMapViewModel : BaseViewModel
 
         if (!targetBiome.IsAvailable)
         {
+            _userSelectedBiome = null;
+            _confirmedRestrictedBiomeId = null;
             SyncSelectionForBiome(map.Biome);
             return;
         }

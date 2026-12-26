@@ -717,4 +717,36 @@ public class NewMapViewModelTests
         _sut.MapConfig.SelectedBiome.ShouldNotBeNull();
         _sut.MapConfig.SelectedBiome.Id.ShouldBe(SnowId);
     }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenPreviousSelectionFails_QueueRecoversForNextSelection()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        SetupBiome(SnowId, "Snow", null);
+        _assetService.GetLoadedBiomes().Returns(
+            Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId, SnowId]));
+        SetupBiomeFactoryPassThrough();
+        SelectMap(CreateMap(GrasslandsId, (1, 1, 0, [new ClearTerrain(), new LightWoodsTerrain()])));
+        await _sut.LoadBiomesAsync();
+        _navigationService.When(nav => nav.AskForActionAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<UiAction>(),
+                Arg.Any<UiAction>()))
+            .Do(_ => throw new InvalidOperationException("dialog failed"));
+
+        var failed = _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains));
+        await Should.ThrowAsync<InvalidOperationException>(() => failed);
+
+        var result = await _sut.SelectBiomeAsync(new BiomeOption(SnowId, "Snow", true, null));
+
+        result.ShouldBeTrue();
+        _sut.MapConfig.Map.ShouldNotBeNull();
+        _sut.MapConfig.Map.Biome.ShouldBe(SnowId);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(SnowId);
+        _sut.MapConfig.SelectedBiome.ShouldNotBeNull();
+        _sut.MapConfig.SelectedBiome.Id.ShouldBe(SnowId);
+    }
 }

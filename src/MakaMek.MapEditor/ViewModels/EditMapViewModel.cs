@@ -428,7 +428,15 @@ public class EditMapViewModel : BaseViewModel
 
     private async Task<bool> RunQueuedBiomeSelectionAsync(Task previous, BiomeOption? option, int version)
     {
-        await previous;
+        try
+        {
+            await previous;
+        }
+        catch (Exception ex)
+        {
+            LogError(Logger, ex, "Failed to apply previous biome selection");
+        }
+
         return await SelectBiomeCoreAsync(option, version);
     }
 
