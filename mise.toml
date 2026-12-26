@@ -22,5 +22,5 @@ description = "Updates the Serena MCP server to the latest version"
 run = "uv tool upgrade --python 3.13 serena-agent"
 
 [tasks.analyzer-gate]
-description = "Runs the zero-tolerance, diff-scoped .NET analyzer and style gate on changed C# files (vs origin/main, or explicit files; library, desktop and test projects use both passes; allowlist in tools/analyzer-gate/exclusions.txt; shared Android, browser and macOS iOS stages validate those heads)"
+description = "Runs the zero-tolerance, diff-scoped .NET analyzer and style gate on changed C# files (vs origin/main, or explicit files; the reusable editor library uses both passes and the desktop/test projects use the style pass, matching MakaMek; allowlist in tools/analyzer-gate/exclusions.txt; shared Android, browser and macOS iOS stages validate those heads)"
 run = "dotnet run tools/analyzer-gate/AnalyzerGate.cs --"

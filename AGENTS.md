@@ -39,14 +39,15 @@ localization. Do not duplicate map/terrain rules from the packages here.
 - **Analyzer gate (changed C# files only):** `mise run analyzer-gate`
   Analyzes changed C# files against `origin/main` (override with
   `ANALYZER_BASE`, or pass explicit files after `--`:
-  `mise run analyzer-gate -- src/MakaMek.MapEditor/SomeFile.cs`). The editor
-  library, desktop head, and test project get both the analyzer and style
-  passes; the shared validator builds and validates the Android, browser, and
-  macOS iOS platform heads separately, so the gate skips those platform-head
-  paths explicitly. Rule severities live in `.editorconfig`, code-metric
-  thresholds in `CodeMetricsConfig.txt`, and the narrow pre-existing allowlist
-  in `tools/analyzer-gate/exclusions.txt`. The gate is zero-tolerance for new
-  debt: fix findings, do not add `#pragma warning disable` or
+  `mise run analyzer-gate -- src/MakaMek.MapEditor/SomeFile.cs`). The reusable
+  editor library gets both the analyzer and style passes (the same deterministic
+  analyzer/Sonar rule set as MakaMek); the desktop head and test project get
+  only the style pass, and the shared validator builds and validates the
+  Android, browser, and macOS iOS platform heads separately, so the gate skips
+  those platform-head paths explicitly. Rule severities live in `.editorconfig`,
+  code-metric thresholds in `CodeMetricsConfig.txt`, and the narrow pre-existing
+  allowlist in `tools/analyzer-gate/exclusions.txt`. The gate is zero-tolerance
+  for new debt: fix findings, do not add `#pragma warning disable` or
   `[SuppressMessage]` for gated rules, and do not extend the allowlist for new
   code. `AG0001` also rejects record members with collection/array types that
   use reference equality; use a class or define explicit equality.

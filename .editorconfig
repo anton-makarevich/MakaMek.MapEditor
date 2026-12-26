@@ -1,18 +1,19 @@
-# Root editor config for the analyzer gates (adapted from MakaMek).
-# Only the deterministic rules listed here are enforced, either by
-# `dotnet format analyzers --severity warn` or by `dotnet format style
-# --severity warn`; whitespace formatting is intentionally not enforced.
-#
-# This repository deliberately keeps the SDK's existing analyzer defaults
-# instead of disabling every analyzer and opting rules back in one by one.
-# Only the deterministic gate rules are raised to warning here.
+# Root editor config for the analyzer gates (same deterministic rules as MakaMek).
+# Only the rules listed here are enforced, either by `dotnet format analyzers
+# --severity warn` or by `dotnet format style --severity warn`; whitespace
+# formatting is intentionally not enforced.
 
 root = true
 
 [*.cs]
+# Disable every analyzer rule by default ("Sonar way" is too noisy);
+# the deterministic gates below opt individual rules back in.
+dotnet_analyzer_diagnostic.severity = none
+
 # --- Built-in .NET code style rules (dotnet format style) ---
-# Remove unnecessary using directives. IDE0005 is not reported on build
-# without GenerateDocumentationFile, so the style formatter enforces it.
+# Remove unnecessary using directives. The global `dotnet_analyzer_diagnostic`
+# setting above turns every diagnostic off, so the style gate only sees the
+# rules that are explicitly opted in here.
 dotnet_diagnostic.IDE0005.severity = warning
 
 # Prefer collection expressions; exact type matching avoids semantic changes.
@@ -48,37 +49,54 @@ dotnet_diagnostic.CA1506.severity = warning
 # CA1509 (invalid CodeMetricsConfig.txt) must live in .globalconfig.
 
 # --- SonarAnalyzer.CSharp ---
-# Cognitive complexity of methods should not be too high (active when the
-# Sonar analyzer package is referenced).
+# Cognitive complexity of methods should not be too high.
 dotnet_diagnostic.S3776.severity = warning
 
-# Preserve the SDK analyzer defaults outside the gated projects: tools are repo
-# tooling, and the shared validation stages install workloads and build the
-# platform heads separately.
-[tools/**/*.cs]
-dotnet_diagnostic.CA1501.severity = none
-dotnet_diagnostic.CA1502.severity = none
-dotnet_diagnostic.CA1505.severity = none
-dotnet_diagnostic.CA1506.severity = none
-dotnet_diagnostic.S3776.severity = none
-
-[src/MakaMek.MapEditor.Android/**/*.cs]
-dotnet_diagnostic.CA1501.severity = none
-dotnet_diagnostic.CA1502.severity = none
-dotnet_diagnostic.CA1505.severity = none
-dotnet_diagnostic.CA1506.severity = none
-dotnet_diagnostic.S3776.severity = none
-
-[src/MakaMek.MapEditor.Browser/**/*.cs]
-dotnet_diagnostic.CA1501.severity = none
-dotnet_diagnostic.CA1502.severity = none
-dotnet_diagnostic.CA1505.severity = none
-dotnet_diagnostic.CA1506.severity = none
-dotnet_diagnostic.S3776.severity = none
-
-[src/MakaMek.MapEditor.iOS/**/*.cs]
-dotnet_diagnostic.CA1501.severity = none
-dotnet_diagnostic.CA1502.severity = none
-dotnet_diagnostic.CA1505.severity = none
-dotnet_diagnostic.CA1506.severity = none
-dotnet_diagnostic.S3776.severity = none
+# --- Strict opt-ins for the reusable library ---
+# The editor library carries the deterministic analyzer set; the desktop head,
+# tests, platform heads and repo tools only rely on the shared style rules.
+[src/MakaMek.MapEditor/**/*.cs]
+# Types that own disposable fields should be disposable.
+dotnet_diagnostic.CA1001.severity = warning
+# Do not declare visible instance fields.
+dotnet_diagnostic.CA1051.severity = warning
+# CancellationToken parameters must come last.
+dotnet_diagnostic.CA1068.severity = warning
+# Specify IFormatProvider on culture-sensitive calls.
+dotnet_diagnostic.CA1305.severity = warning
+# Use ordinal StringComparison for non-linguistic comparisons.
+dotnet_diagnostic.CA1309.severity = warning
+# Use ArgumentNullException.ThrowIfNull instead of manual throw.
+dotnet_diagnostic.CA1510.severity = warning
+# Identifiers should not contain underscores.
+dotnet_diagnostic.CA1707.severity = warning
+# Identifiers should differ by more than case.
+dotnet_diagnostic.CA1708.severity = warning
+# Parameter names should match base declaration.
+dotnet_diagnostic.CA1725.severity = warning
+# Do not initialize unnecessarily (default field values).
+dotnet_diagnostic.CA1805.severity = warning
+# Call GC.SuppressFinalize correctly in Dispose.
+dotnet_diagnostic.CA1816.severity = warning
+# Mark members as static when they do not use instance state.
+dotnet_diagnostic.CA1822.severity = warning
+# Use indexer/Count/Length instead of LINQ First/Last/Count.
+dotnet_diagnostic.CA1826.severity = warning
+# Use LoggerMessage delegates instead of Logger extension methods.
+dotnet_diagnostic.CA1848.severity = warning
+# Prefer IDictionary.TryGetValue over ContainsKey + indexer.
+dotnet_diagnostic.CA1854.severity = warning
+# Use concrete types when possible for improved performance.
+dotnet_diagnostic.CA1859.severity = warning
+# Avoid Enumerable.Any(); use Count/Length.
+dotnet_diagnostic.CA1860.severity = warning
+# Cache and reuse JsonSerializerOptions instances.
+dotnet_diagnostic.CA1869.severity = warning
+# Avoid potentially expensive logging argument evaluations.
+dotnet_diagnostic.CA1873.severity = warning
+# Do not raise reserved exception types (Exception, SystemException, ...).
+dotnet_diagnostic.CA2201.severity = warning
+# Instantiate argument exceptions correctly (correct param name).
+dotnet_diagnostic.CA2208.severity = warning
+# Log message template should be a static expression.
+dotnet_diagnostic.CA2254.severity = warning

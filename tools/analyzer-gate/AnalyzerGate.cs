@@ -4,16 +4,17 @@
 // against a base ref (default: origin/main), and fails when any finding remains after applying the
 // explicit allowlist in tools/analyzer-gate/exclusions.txt:
 //
-//   dotnet format analyzers ...  compiler/Sonar analyzer rules (CA1501/CA1502/CA1505/CA1506, S3776)
+//   dotnet format analyzers ...  compiler/Sonar analyzer rules opted in by .editorconfig (the
+//                                code-metrics rules plus the library's strict CA rules, S3776)
 //   dotnet format style ...      opted-in code-style rules (.editorconfig; IDE0005, collection
 //                                expressions, file-scoped namespaces, pattern matching)
 //   AG0001                       custom source rule: record members using arrays/collection
 //                                types with reference equality (Rider's suspicious-equality
 //                                inspection, which dotnet format cannot report)
 //
-// The MakaMek.MapEditor library, desktop head and test project run both passes; the Android,
-// browser and macOS iOS platform heads are excluded here because the shared validation stages
-// install their workloads and build those heads separately.
+// The reusable MakaMek.MapEditor library runs both passes; the desktop head and test project run
+// only the style pass. The Android, browser and macOS iOS platform heads are excluded here because
+// the shared validation stages install their workloads and build those heads separately.
 // IDE0005 is not reported on build without GenerateDocumentationFile, so the style formatter is the
 // deterministic way to enforce it. Both passes report into the same Finding path and share the
 // allowlist.
@@ -57,11 +58,40 @@ internal static class Program
     private const string NoDeclaration = "<none>";
 
     /// <summary>
-    /// The rules the analyzer pass enforces: the repository's threshold configuration
-    /// (`.editorconfig`, `CodeMetricsConfig.txt`). A suppression introduced for one of them would
-    /// hide new debt from the gate.
+    /// The rules the analyzer pass enforces: every CA rule opted in by `.editorconfig` plus the
+    /// Sonar cognitive-complexity rule. A suppression introduced for one of them would hide new
+    /// debt from the gate.
     /// </summary>
-    private static readonly string[] AnalyzerRules = ["CA1501", "CA1502", "CA1505", "CA1506", "S3776"];
+    private static readonly string[] AnalyzerRules =
+    [
+        "CA1001",
+        "CA1051",
+        "CA1068",
+        "CA1305",
+        "CA1309",
+        "CA1501",
+        "CA1502",
+        "CA1505",
+        "CA1506",
+        "CA1510",
+        "CA1707",
+        "CA1708",
+        "CA1725",
+        "CA1805",
+        "CA1816",
+        "CA1822",
+        "CA1826",
+        "CA1848",
+        "CA1854",
+        "CA1859",
+        "CA1860",
+        "CA1869",
+        "CA1873",
+        "CA2201",
+        "CA2208",
+        "CA2254",
+        "S3776"
+    ];
 
     /// <summary>
     /// The unused-using rule. It is the only style rule reported on a using directive rather than on
@@ -72,8 +102,9 @@ internal static class Program
     private const string UsingScopePrefix = "using:";
 
     /// <summary>
-    /// The rules the style pass enforces. Style-only projects run only this pass, so their
-    /// suppression scan must not reject analyzer rules that are not enabled there.
+    /// The rules the style pass enforces. Style-only projects (the desktop head and test project)
+    /// run only this pass, so their suppression scan must not reject analyzer rules that are not
+    /// enabled there.
     /// </summary>
     private static readonly string[] StyleRules =
     [
@@ -214,23 +245,24 @@ internal static class Program
         RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// MapEditor projects that get both the analyzer and style passes: the library, the desktop
-    /// head and the test project. Platform heads (Android, browser and iOS) are validated by the
-    /// shared build stages, which install their workloads.
+    /// MapEditor projects that get both the analyzer and style passes: the reusable editor
+    /// library. Platform heads (Android, browser and iOS) are validated by the shared build
+    /// stages, which install their workloads.
     /// </summary>
     private static readonly string[] AnalyzedProjectPrefixes =
     [
-        "src/MakaMek.MapEditor/",
-        "src/MakaMek.MapEditor.Desktop/",
-        "tests/MakaMek.MapEditor.Test/"
+        "src/MakaMek.MapEditor/"
     ];
 
     /// <summary>
-    /// Projects that get only the style pass. MapEditor currently validates all of its supported
-    /// projects with both passes; the list stays separate so a project can be downgraded without
-    /// changing the gating logic.
+    /// Projects that get only the style pass: the desktop app head and the test project. The
+    /// analyzer suite stays limited to the reusable library, matching MakaMek.
     /// </summary>
-    private static readonly string[] StyleOnlyProjectPrefixes = [];
+    private static readonly string[] StyleOnlyProjectPrefixes =
+    [
+        "src/MakaMek.MapEditor.Desktop/",
+        "tests/MakaMek.MapEditor.Test/"
+    ];
 
     /// <summary>
     /// Platform heads whose workloads are installed by the shared Android, browser and macOS iOS
@@ -3635,10 +3667,10 @@ internal static class Program
     }
 
     /// <summary>
-    /// Runs the diff-scoped passes for one project. Reusable libraries get both: the analyzer pass
-    /// covers the compiler/Sonar rules and the style pass covers the opted-in code-style rules.
-    /// The MapEditor library, desktop head and test project run both passes; the Android, browser
-    /// and macOS iOS platform heads are validated by the shared build stages (<paramref name="runAnalyzers"/> is false).
+    /// Runs the diff-scoped passes for one project. The reusable editor library gets both: the
+    /// analyzer pass covers the compiler/Sonar rules and the style pass covers the opted-in
+    /// code-style rules. The desktop head and test project get only the style pass
+    /// (<paramref name="runAnalyzers"/> is false).
     /// Each pass reports into its own directory, and the findings are merged into the single
     /// allowlist/Finding path. The second pass reuses the restore of the first.
     /// </summary>

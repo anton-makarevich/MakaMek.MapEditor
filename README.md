@@ -125,9 +125,11 @@ ANALYZER_BASE=origin/main mise run analyzer-gate
 mise run analyzer-gate -- src/MakaMek.MapEditor/ViewModels/EditMapViewModel.cs
 ```
 
-The diff-scoped gate applies analyzer and style passes to the editor library
-(`src/MakaMek.MapEditor`), desktop head (`src/MakaMek.MapEditor.Desktop`) and
-test project (`tests/MakaMek.MapEditor.Test`). Rules are in `.editorconfig`,
+The diff-scoped gate applies both analyzer and style passes to the reusable
+editor library (`src/MakaMek.MapEditor`) using the same deterministic
+analyzer/Sonar rules as MakaMek, and only the style pass to the desktop head
+(`src/MakaMek.MapEditor.Desktop`) and test project
+(`tests/MakaMek.MapEditor.Test`). Rules are in `.editorconfig`,
 code-metrics thresholds in `CodeMetricsConfig.txt` (validated through
 `.globalconfig`/CA1509), and the narrow pre-existing allowlist in
 `tools/analyzer-gate/exclusions.txt`. Platform-head paths
