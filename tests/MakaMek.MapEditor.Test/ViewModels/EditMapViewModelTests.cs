@@ -6,10 +6,12 @@ using NSubstitute;
 using Sanet.MakaMek.Assets.Services;
 using Sanet.Localization;
 using Sanet.MakaMek.Map.Data;
+using Sanet.MakaMek.Map.Factories;
 using Sanet.MakaMek.Map.Models;
 using Sanet.MakaMek.Map.Models.Terrains;
 using Sanet.MakaMek.Map.Services;
 using Sanet.MakaMek.MapEditor.Models;
+using Sanet.MakaMek.MapEditor.Services;
 using Sanet.MakaMek.MapEditor.ViewModels;
 using Sanet.MakaMek.Services;
 using Sanet.MVVM.Core.Models;
@@ -30,37 +32,34 @@ public class EditMapViewModelTests
     private readonly ITerrainBitmaskService _bitmaskService = Substitute.For<ITerrainBitmaskService>();
     private readonly IScheduler  _scheduler = ImmediateScheduler.Instance;
     private readonly INavigationService _navigationService = Substitute.For<INavigationService>();
+    private readonly IBattleMapFactory _mapFactory = new BattleMapFactory();
+    private readonly MapBiomeService _biomeService;
 
     public EditMapViewModelTests()
     {
         _localizationService.GetString(Arg.Any<string>()).Returns(callInfo => callInfo.Arg<string>());
+        _biomeService = new MapBiomeService(_assetService, _mapFactory);
         _sut = new EditMapViewModel(_fileService,
             _pdfExportService,
             _assetService,
             _localizationService,
             _logger,
             _bitmaskService,
-            _scheduler);
+            _scheduler,
+            _biomeService);
         _sut.SetNavigationService(_navigationService);
     }
 
-    private static BattleMapData CreateTestBattleMapData(int q = 0, int r = 0)
+    private static BattleMap CreateMap(int width, int height, string biome = BattleMapFactory.DefaultBiome) =>
+        (BattleMap)new BattleMapFactory().CreateEmpty(width, height, biome);
+
+    private static IBattleMap CreateExportMap()
     {
-        return new BattleMapData
-        {
-            Biome = "test",
-            HexData =
-            [
-                new HexData
-                {
-                    Coordinates = new HexCoordinateData(q, r),
-                    Terrains =
-                    [
-                        new TerrainData { Type = MakaMekTerrains.Clear }
-                    ]
-                }
-            ]
-        };
+        var map = (BattleMap)new BattleMapFactory().CreateEmpty(4, 5, "test");
+        var hex = new Hex(new HexCoordinates(2, 3));
+        hex.AddTerrain(new ClearTerrain());
+        map.AddHex(hex);
+        return map;
     }
 
     private static void SelectHexViaCursor(EditMapViewModel sut, Hex hex)
@@ -121,7 +120,7 @@ public class EditMapViewModelTests
     [Fact]
     public void Initialize_ShouldSetMap()
     {
-        var map = new BattleMap(1,1);
+        var map = CreateMap(1, 1);
 
         _sut.Initialize(map);
 
@@ -131,7 +130,7 @@ public class EditMapViewModelTests
     [Fact]
     public void Initialize_ShouldLoadTerrains()
     {
-        var map = new BattleMap(1,1);
+        var map = CreateMap(1, 1);
 
         _sut.Initialize(map);
 
@@ -141,7 +140,7 @@ public class EditMapViewModelTests
     [Fact]
     public void Initialize_ShouldSetFirstTerrainAsSelected()
     {
-        var map = new BattleMap(1,1);
+        var map = CreateMap(1, 1);
 
         _sut.Initialize(map);
 
@@ -152,7 +151,7 @@ public class EditMapViewModelTests
     [Fact]
     public void Initialize_ShouldLoadAllConcreteTerrainTypes()
     {
-        var map = new BattleMap(1,1);
+        var map = CreateMap(1, 1);
 
         _sut.Initialize(map);
 
@@ -163,7 +162,7 @@ public class EditMapViewModelTests
     [Fact]
     public void SelectedTerrain_WhenSet_ShouldUpdateValue()
     {
-        var map = new BattleMap(1,1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
         var newTerrain = new ClearTerrain();
 
@@ -214,22 +213,21 @@ public class EditMapViewModelTests
     [Fact]
     public async Task ExportMapCommand_WhenMapIsSet_ShouldConvertMapToData()
     {
-        var map = Substitute.For<IBattleMap>();
-        var hexData = CreateTestBattleMapData();
-        map.ToData().Returns(hexData);
+        var map = CreateExportMap();
         _sut.Initialize(map);
 
         await _sut.ExportMapCommand.ExecuteAsync();
 
-        map.Received(1).ToData();
+        await _fileService.Received(1).SaveJsonFile(
+            Arg.Any<string>(),
+            Arg.Any<string>(),
+            Arg.Is<string>(content => content.Contains("\"HexData\"")));
     }
 
     [Fact]
     public async Task ExportMapCommand_WhenMapIsSet_ShouldSerializeToJson()
     {
-        var map = Substitute.For<IBattleMap>();
-        var hexData = CreateTestBattleMapData(2, 3);
-        map.ToData().Returns(hexData);
+        var map = CreateExportMap();
         _sut.Initialize(map);
 
         string? savedContent = null;
@@ -252,9 +250,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task ExportMapCommand_ShouldSaveWithCorrectParameters()
     {
-        var map = Substitute.For<IBattleMap>();
-        var hexData = CreateTestBattleMapData();
-        map.ToData().Returns(hexData);
+        var map = CreateExportMap();
         _sut.Initialize(map);
 
         await _sut.ExportMapCommand.ExecuteAsync();
@@ -268,9 +264,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task ExportMapCommand_ShouldSerializeWithIndentation()
     {
-        var map = Substitute.For<IBattleMap>();
-        var hexData = CreateTestBattleMapData();
-        map.ToData().Returns(hexData);
+        var map = CreateExportMap();
         _sut.Initialize(map);
 
         string? savedContent = null;
@@ -469,24 +463,6 @@ public class EditMapViewModelTests
     }
 
     [Fact]
-    public void GetEdgeUpdatesForNeighbors_ShouldReturnEdgesForValidOnMapNeighbors()
-    {
-        var map = new BattleMap(3, 3);
-        for (var q = 1; q <= 3; q++)
-        for (var r = 1; r <= 3; r++)
-            map.AddHex(new Hex(new HexCoordinates(q, r)));
-
-        _sut.Initialize(map);
-        var centerCoords = new HexCoordinates(2, 2);
-
-        var updates = _sut.GetEdgeUpdatesForNeighbors(centerCoords).ToList();
-
-        updates.ShouldNotBeEmpty();
-        updates.All(u => map.IsOnMap(u.Coordinates)).ShouldBeTrue();
-        updates.All(u => u.Edges.Count == 6).ShouldBeTrue();
-    }
-
-    [Fact]
     public void HandleHexSelection_WithInvalidEditMode_ShouldReturnNull()
     {
         var hex = new Hex(new HexCoordinates(0, 0));
@@ -508,7 +484,7 @@ public class EditMapViewModelTests
     [Fact]
     public void Initialize_ShouldPopulateAvailableToolsWithCursorAndTerrains()
     {
-        var map = new BattleMap(1,1);
+        var map = CreateMap(1, 1);
 
         _sut.Initialize(map);
 
@@ -530,7 +506,7 @@ public class EditMapViewModelTests
     [Fact]
     public void Initialize_ShouldSetSelectedToolToFirstTerrainTool()
     {
-        var map = new BattleMap(1,1);
+        var map = CreateMap(1, 1);
 
         _sut.Initialize(map);
 
@@ -542,7 +518,7 @@ public class EditMapViewModelTests
     [Fact]
     public void SelectedTool_WhenSetToTerrain_ShouldSetSelectedTerrainAndTerrainMode()
     {
-        var map = new BattleMap(1,1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
         var terrainTool = _sut.AvailableTools.First(t => t.Type == ToolType.Terrain);
 
@@ -556,7 +532,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task RaiseLevelCommand_WhenHexSelected_ShouldIncreaseLevel()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 2);
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -575,7 +551,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task RaiseLevelCommand_ShouldPreserveTerrains()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 0);
         hex.AddTerrain(new LightWoodsTerrain());
         map.AddHex(hex);
@@ -592,7 +568,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task LowerLevelCommand_WhenHexSelected_ShouldDecreaseLevel()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 2);
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -609,7 +585,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task LowerLevelCommand_WhenLevelIsZero_ShouldCreateNegativeLevel()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 0);
         map.AddHex(hex);
         _sut.Initialize(map);
@@ -625,7 +601,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task RaiseLevelCommand_WhenNoHexSelected_ShouldNotModifyMap()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 2);
         map.AddHex(hex);
         _sut.Initialize(map);
@@ -640,7 +616,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task LowerLevelCommand_WhenNoHexSelected_ShouldNotModifyMap()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 2);
         map.AddHex(hex);
         _sut.Initialize(map);
@@ -656,7 +632,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task IncreaseWaterDepthCommand_WhenHexSelected_ShouldIncreaseDepth()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         map.AddHex(hex);
@@ -675,7 +651,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task DecreaseWaterDepthCommand_WhenHexSelected_ShouldDecreaseDepth()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(-1));
         map.AddHex(hex);
@@ -694,7 +670,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task IncreaseWaterDepthCommand_WhenHexSelected_ShouldPreserveNonWaterTerrains()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new LightWoodsTerrain());
@@ -713,7 +689,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task IncreaseWaterDepthCommand_WhenHexHasNoWater_ShouldNotModifyHex()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -730,7 +706,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task DecreaseWaterDepthCommand_WhenHexHasNoWater_ShouldNotModifyHex()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -747,7 +723,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task IncreaseWaterDepthCommand_WhenDepthAlreadyNegative_ShouldDecreaseFurther()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(-2));
         map.AddHex(hex);
@@ -766,7 +742,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task DecreaseWaterDepthCommand_WhenDepthIsZero_ShouldNotBecomePositive()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         map.AddHex(hex);
@@ -785,7 +761,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task IncreaseWaterDepthCommand_WhenNoHexSelected_ShouldNotAddWater()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -801,7 +777,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task DecreaseWaterDepthCommand_WhenNoHexSelected_ShouldNotModifyHex()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(-1));
         map.AddHex(hex);
@@ -820,7 +796,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task RaiseLevelCommand_ShouldFireHexUpdated()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 2);
         map.AddHex(hex);
         _sut.Initialize(map);
@@ -838,7 +814,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task LowerLevelCommand_ShouldFireHexUpdated()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 2);
         map.AddHex(hex);
         _sut.Initialize(map);
@@ -856,7 +832,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task IncreaseWaterDepthCommand_ShouldFireHexUpdated()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         map.AddHex(hex);
@@ -877,7 +853,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task DecreaseWaterDepthCommand_ShouldFireHexUpdated()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(-1));
         map.AddHex(hex);
@@ -981,7 +957,7 @@ public class EditMapViewModelTests
     [Fact]
     public void AvailableTools_ShouldContainCursorTool()
     {
-        var map = new BattleMap(1, 1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
 
         _sut.AvailableTools.Any(t => t.Type == ToolType.Cursor).ShouldBeTrue();
@@ -990,7 +966,7 @@ public class EditMapViewModelTests
     [Fact]
     public void SelectedCursorTool_ShouldSetActiveEditModeToCursor()
     {
-        var map = new BattleMap(1, 1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
         var cursorTool = _sut.AvailableTools.First(t => t.Type == ToolType.Cursor);
 
@@ -1056,7 +1032,7 @@ public class EditMapViewModelTests
     [Fact]
     public void SelectingNonCursorTool_ShouldClearHexViewModelAndVisibility()
     {
-        var map = new BattleMap(1, 1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
         var cursorTool = _sut.AvailableTools.First(t => t.Type == ToolType.Cursor);
         _sut.SelectedTool = cursorTool;
@@ -1077,7 +1053,7 @@ public class EditMapViewModelTests
     [Fact]
     public void SelectingRaiseLevelTool_ShouldSetActiveEditModeToRaiseLevel()
     {
-        var map = new BattleMap(1, 1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
         var tool = _sut.AvailableTools.First(t => t.Type == ToolType.RaiseLevel);
 
@@ -1089,7 +1065,7 @@ public class EditMapViewModelTests
     [Fact]
     public void SelectingLowerLevelTool_ShouldSetActiveEditModeToLowerLevel()
     {
-        var map = new BattleMap(1, 1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
         var tool = _sut.AvailableTools.First(t => t.Type == ToolType.LowerLevel);
 
@@ -1101,7 +1077,7 @@ public class EditMapViewModelTests
     [Fact]
     public void SelectingIncreaseWaterDepthTool_ShouldSetActiveEditModeToIncreaseWaterDepth()
     {
-        var map = new BattleMap(1, 1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
         var tool = _sut.AvailableTools.First(t => t.Type == ToolType.IncreaseWaterDepth);
 
@@ -1113,7 +1089,7 @@ public class EditMapViewModelTests
     [Fact]
     public void SelectingDecreaseWaterDepthTool_ShouldSetActiveEditModeToDecreaseWaterDepth()
     {
-        var map = new BattleMap(1, 1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
         var tool = _sut.AvailableTools.First(t => t.Type == ToolType.DecreaseWaterDepth);
 
@@ -1125,7 +1101,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_RaiseLevelTool_ShouldIncreaseLevel()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 2);
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -1145,7 +1121,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_RaiseLevelTool_ShouldPreserveTerrains()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 0);
         hex.AddTerrain(new LightWoodsTerrain());
         map.AddHex(hex);
@@ -1161,7 +1137,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_LowerLevelTool_ShouldDecreaseLevel()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 2);
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -1180,7 +1156,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_LowerLevelTool_WhenLevelIsZero_ShouldCreateNegativeLevel()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 0);
         map.AddHex(hex);
         _sut.Initialize(map);
@@ -1195,7 +1171,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_IncreaseWaterDepthTool_ShouldIncreaseDepth()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         map.AddHex(hex);
@@ -1213,7 +1189,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_DecreaseWaterDepthTool_ShouldDecreaseDepth()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(-1));
         map.AddHex(hex);
@@ -1231,7 +1207,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_IncreaseWaterDepthTool_ShouldPreserveNonWaterTerrains()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new LightWoodsTerrain());
@@ -1249,7 +1225,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_IncreaseWaterDepthTool_WhenHexHasNoWater_ShouldNotModifyHex()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -1265,7 +1241,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_DecreaseWaterDepthTool_WhenHexHasNoWater_ShouldNotModifyHex()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -1281,7 +1257,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_IncreaseWaterDepthTool_WhenDepthAlreadyNegative_ShouldDecreaseFurther()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(-2));
         map.AddHex(hex);
@@ -1299,7 +1275,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_DecreaseWaterDepthTool_WhenDepthIsZero_ShouldNotBecomePositive()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         map.AddHex(hex);
@@ -1317,7 +1293,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_LevelTool_ShouldNotOpenHexInfo()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1), level: 2);
         map.AddHex(hex);
         _sut.Initialize(map);
@@ -1332,7 +1308,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_WaterDepthTool_ShouldNotOpenHexInfo()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         map.AddHex(hex);
@@ -1517,7 +1493,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_RoadBridgeTool_OnNonWaterHex_ShouldAddRoad()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -1534,7 +1510,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_RoadBridgeTool_OnWaterHex_ShouldAddBridge()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         map.AddHex(hex);
@@ -1555,7 +1531,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_RoadBridgeTool_WhenAlreadyRoad_ShouldReturnSameHex()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new RoadTerrain());
         map.AddHex(hex);
@@ -1570,7 +1546,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_RoadBridgeTool_WhenAlreadyBridge_ShouldReturnSameHex()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new BridgeTerrain(1, 60));
@@ -1586,7 +1562,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_RoadBridgeTool_OnNonWaterHex_ShouldPreserveUnderlyingTerrain()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new LightWoodsTerrain());
         map.AddHex(hex);
@@ -1820,7 +1796,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task RaiseBridgeLevelCommand_ConvertsRoadToBridge()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         hex.AddTerrain(new RoadTerrain());
@@ -1843,7 +1819,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task RaiseBridgeLevelCommand_IncreasesExistingBridgeHeight()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new BridgeTerrain(1, 60));
@@ -1864,7 +1840,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task LowerBridgeLevelCommand_ConvertsBridgeToRoadOverNonWater()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         hex.AddTerrain(new BridgeTerrain(1, 60));
@@ -1883,7 +1859,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task LowerBridgeLevelCommand_KeepsBridgeOverWater()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new BridgeTerrain(1, 60));
@@ -1904,7 +1880,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task LowerBridgeLevelCommand_WhenNoBridge_ShouldNotModifyHex()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -1922,7 +1898,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task IncreaseConstructionFactorCommand_ShouldIncreaseByStep()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new BridgeTerrain(1, 60));
@@ -1942,7 +1918,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task DecreaseConstructionFactorCommand_ShouldDecreaseByStep()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new BridgeTerrain(1, 60));
@@ -1962,7 +1938,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task IncreaseConstructionFactorCommand_ShouldNotExceedMax()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new BridgeTerrain(1, 500));
@@ -1982,7 +1958,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task DecreaseConstructionFactorCommand_ShouldNotGoBelowMin()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new BridgeTerrain(1, 0));
@@ -2002,7 +1978,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task RaiseBridgeLevelCommand_ShouldFireHexUpdated()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         hex.AddTerrain(new RoadTerrain());
@@ -2022,7 +1998,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task LowerBridgeLevelCommand_ShouldFireHexUpdated()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         hex.AddTerrain(new BridgeTerrain(1, 60));
@@ -2042,7 +2018,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task IncreaseConstructionFactorCommand_ShouldFireHexUpdated()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new BridgeTerrain(1, 60));
@@ -2064,7 +2040,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task DecreaseConstructionFactorCommand_ShouldFireHexUpdated()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new WaterTerrain(0));
         hex.AddTerrain(new BridgeTerrain(1, 60));
@@ -2086,7 +2062,7 @@ public class EditMapViewModelTests
     [Fact]
     public async Task RaiseBridgeLevelCommand_WhenNoHexSelected_ShouldNotModifyMap()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         hex.AddTerrain(new RoadTerrain());
@@ -2103,7 +2079,7 @@ public class EditMapViewModelTests
     [Fact]
     public void HandleHexSelection_RoadBridgeTool_ShouldNotOpenHexInfo()
     {
-        var map = new BattleMap(3, 3);
+        var map = CreateMap(3, 3);
         var hex = new Hex(new HexCoordinates(1, 1));
         hex.AddTerrain(new ClearTerrain());
         map.AddHex(hex);
@@ -2119,7 +2095,7 @@ public class EditMapViewModelTests
     [Fact]
     public void Initialize_ShouldContainRoadBridgeTool()
     {
-        var map = new BattleMap(1, 1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
 
         _sut.AvailableTools.Any(t => t.Type == ToolType.RoadBridge).ShouldBeTrue();
@@ -2128,7 +2104,7 @@ public class EditMapViewModelTests
     [Fact]
     public void SelectingRoadBridgeTool_ShouldSetActiveEditModeToRoadBridge()
     {
-        var map = new BattleMap(1, 1);
+        var map = CreateMap(1, 1);
         _sut.Initialize(map);
         var tool = _sut.AvailableTools.First(t => t.Type == ToolType.RoadBridge);
 

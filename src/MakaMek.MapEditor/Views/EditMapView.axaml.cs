@@ -3,19 +3,16 @@ using AsyncAwaitBestPractices;
 using Avalonia;
 using Avalonia.Interactivity;
 using Sanet.Localization;
-using Sanet.MakaMek.Map.Data;
 using Sanet.MakaMek.Map.Models;
-using Sanet.MakaMek.Map.Models.Highlights;
 using Sanet.MakaMek.MapEditor.Models;
 using Sanet.MakaMek.MapEditor.ViewModels;
-using Sanet.MakaMek.Presentation.ViewModels;
+using Sanet.MakaMek.Presentation.Models.Highlights;
 using Sanet.MVVM.Views.Avalonia;
 
 namespace Sanet.MakaMek.MapEditor.Views;
 
 public partial class EditMapView : BaseView<EditMapViewModel>
 {
-    private readonly Dictionary<HexCoordinates, HexRenderData> _hexRenderData = new();
     private HexCoordinates? _selectedHexCoords;
 
     public EditMapView()
@@ -64,8 +61,6 @@ public partial class EditMapView : BaseView<EditMapViewModel>
         }
     }
 
-    
-
     private HexRenderData BuildHexRenderData(Hex hex)
     {
         if (ViewModel?.TerrainBitmaskService == null || ViewModel.Map == null)
@@ -76,46 +71,60 @@ public partial class EditMapView : BaseView<EditMapViewModel>
         return ViewModel.TerrainBitmaskService.CreateHexRenderData(ViewModel.Map, hex.Coordinates);
     }
 
-    private void PushHexData()
+    private void RenderMap()
     {
-        if (ViewModel?.Map == null 
-            || ViewModel.Scheduler == null) return;
+        if (ViewModel?.Map == null || ViewModel.Scheduler == null) return;
+        var map = ViewModel.Map;
 
-        MapCanvas.Children.Clear();
+        var hexData = new List<HexRenderData>();
+        var maxH = 0d;
+        var maxV = 0d;
+
+        foreach (var hex in map.GetHexes())
+        {
+            hexData.Add(BuildHexRenderData(hex));
+            if (hex.Coordinates.H > maxH) maxH = hex.Coordinates.H;
+            if (hex.Coordinates.V > maxV) maxV = hex.Coordinates.V;
+        }
+
+        UpdateCanvasExtent(maxH, maxV);
+
         var config = ViewModel.HexConfiguration.ToConfiguration();
         MapCanvas.SetHexData(
-            _hexRenderData.Values,
+            hexData,
             config,
             ViewModel.Logger,
             ViewModel.AssetService,
             ViewModel.LocalizationService,
-            ViewModel.Scheduler);
-    }
+            ViewModel.Scheduler,
+            resourcesLocator: MapCanvas.ResourcesLocator,
+            renderDataFactory: coordinates => map.GetHex(coordinates) is { } hex
+                ? BuildHexRenderData(hex)
+                : null);
 
-    private void RenderMap()
-    {
-        MapCanvas.Children.Clear();
-        _hexRenderData.Clear();
-        if (ViewModel?.Map == null) return;
-
-        double maxX = 0;
-        double maxY = 0;
-
-        foreach (var hex in ViewModel.Map.GetHexes())
+        if (_selectedHexCoords is { } selectedCoordinates)
         {
-            _hexRenderData[hex.Coordinates] = BuildHexRenderData(hex);
-            if (hex.Coordinates.H > maxX) maxX = hex.Coordinates.H;
-            if (hex.Coordinates.V > maxY) maxY = hex.Coordinates.V;
+            if (map.GetHex(selectedCoordinates) != null)
+                ShowSelectionOutline(selectedCoordinates);
+            else
+                ClearSelectionOutline();
         }
 
-        MapCanvas.Width = maxX + HexCoordinatesPixelExtensions.HexWidth * 1.5;
-        MapCanvas.Height = maxY + HexCoordinatesPixelExtensions.HexHeight * 1.5;
+        _ = MapCanvas.PrefetchAllBitmapsAsync();
+    }
 
-        PushHexData();
+    private void UpdateCanvasExtent(double maxH, double maxV)
+    {
+        var width = maxH + 2 * HexCoordinatesPixelExtensions.HexWidth;
+        var height = maxV + 3 * HexCoordinatesPixelExtensions.HexHeight;
+        if (!MapCanvas.Width.Equals(width)) MapCanvas.Width = width;
+        if (!MapCanvas.Height.Equals(height)) MapCanvas.Height = height;
+        MapCanvas.SetLayerExtent(width, height);
     }
 
     private async Task<(byte[] PngBytes, int WidthPixels, int HeightPixels)> CaptureViewMap()
     {
+        await MapCanvas.PrefetchAllBitmapsAsync();
         var pngBytes = await MapCanvas.ToPng();
         return (pngBytes, (int)MapCanvas.Width, (int)MapCanvas.Height);
     }
@@ -130,35 +139,22 @@ public partial class EditMapView : BaseView<EditMapViewModel>
     private void RefreshHex(Hex hex)
     {
         if (ViewModel?.Map == null) return;
+        var map = ViewModel.Map;
         var coords = hex.Coordinates;
+        var changed = new List<HexRenderData>();
 
-        var changedCoords = new HashSet<HexCoordinates>();
-
-        _hexRenderData[coords] = BuildHexRenderData(hex);
-        changedCoords.Add(coords);
+        if (map.GetHex(coords) is { } currentHex)
+            changed.Add(BuildHexRenderData(currentHex));
 
         foreach (var neighborCoords in coords.GetAllNeighbours())
         {
-            if (!ViewModel.Map.IsOnMap(neighborCoords)) continue;
-            var neighborHex = ViewModel.Map.GetHex(neighborCoords);
-            if (neighborHex == null) continue;
-
-            if (!_hexRenderData.TryGetValue(neighborCoords, out var existing)) continue;
-            var newData = BuildHexRenderData(neighborHex);
-            if (existing == newData) continue;
-
-            _hexRenderData[neighborCoords] = newData;
-            changedCoords.Add(neighborCoords);
+            if (!map.IsOnMap(neighborCoords)) continue;
+            if (map.GetHex(neighborCoords) is { } neighborHex)
+                changed.Add(BuildHexRenderData(neighborHex));
         }
 
-        foreach (var (neighborCoords, neighborEdges) in ViewModel.GetEdgeUpdatesForNeighbors(coords))
-        {
-            if (!_hexRenderData.TryGetValue(neighborCoords, out var neighborData)) continue;
-            _hexRenderData[neighborCoords] = neighborData with { Edges = neighborEdges };
-            changedCoords.Add(neighborCoords);
-        }
-
-        MapCanvas.UpdateHexEntries(changedCoords.Select(c => _hexRenderData[c]));
+        if (changed.Count > 0)
+            MapCanvas.UpdateHexEntries(changed);
     }
 
     private void MapCanvas_OnContentClicked(object? sender, Point clickedPosition)
@@ -184,8 +180,9 @@ public partial class EditMapView : BaseView<EditMapViewModel>
             return;
         }
 
-        var result = ViewModel.HandleHexSelection(hex) ?? hex;
-        RefreshHex(result);
+        var result = ViewModel.HandleHexSelection(hex);
+        if (result != null)
+            RefreshHex(result);
     }
 
     // Custom highlights use the renderer's white fallback, preserving the selection outline.
@@ -193,6 +190,7 @@ public partial class EditMapView : BaseView<EditMapViewModel>
     {
         public int RenderOrder => 0;
         public string Name => nameof(SelectionHighlight);
+        public string RegionKey => Name;
         public string Render(ILocalizationService localizationService) => string.Empty;
     }
 

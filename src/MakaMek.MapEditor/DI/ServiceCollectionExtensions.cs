@@ -8,6 +8,8 @@ using Sanet.MakaMek.Assets.Services.PackageReaders;
 using Sanet.MakaMek.Avalonia.Controls.Services;
 using Sanet.MakaMek.Core.Services;
 using Sanet.MakaMek.Localization;
+using Sanet.MakaMek.Map.Factories;
+using Sanet.MakaMek.Map.Models.Terrains;
 using Sanet.MakaMek.Map.Services;
 using Sanet.MakaMek.MapEditor.Services;
 using Sanet.MakaMek.MapEditor.ViewModels;
@@ -21,8 +23,8 @@ public static class ServiceCollectionExtensions
 {
     public static void RegisterServices(this IServiceCollection services)
     {
-        services.AddSingleton<Map.Factories.IBattleMapFactory, Map.Factories.BattleMapFactory>();
         services.AddSingleton<ITerrainBitmaskService, TerrainBitmaskService>();
+        services.AddSingleton<IAvaloniaResourcesLocator, AvaloniaResourcesLocator>();
         services.AddSingleton<IImageService>(_ => new AvaloniaAssetImageService("avares://Sanet.MakaMek.MapEditor/Assets"));
         services.AddSingleton<IFileService, AvaloniaFileService>();
         services.AddSingleton<IPdfExportService, SkiaPdfExportService>();
@@ -61,6 +63,15 @@ public static class ServiceCollectionExtensions
                 sp.GetRequiredService<ITerrainImageResolver>(),
                 sp.GetRequiredService<TerrainPackageLoader>());
         });
+
+        // Biome compatibility policy reads the already loaded biome manifests; the factory gets
+        // it injected so CreateWithBiome validates targets against the same declarations the
+        // editor filters tools with.
+        services.AddSingleton<IBiomeTerrainCompatibilityPolicy>(sp =>
+            new BiomeTerrainCompatibilityPolicy(sp.GetService<ITerrainAssetService>()));
+        services.AddSingleton<IBattleMapFactory>(sp =>
+            new BattleMapFactory(compatibilityPolicy: sp.GetRequiredService<IBiomeTerrainCompatibilityPolicy>()));
+        services.AddSingleton<MapBiomeService>();
     }
 
     public static ILocalizationResourcesProvider CreateLocalizationResourcesProvider()
@@ -79,7 +90,18 @@ public static class ServiceCollectionExtensions
     {
         // Map config collaborators, wired here so neither screen builds them itself.
         services.AddTransient<MapGenerationService>();
-        services.AddTransient<AvailableMapsService>();
+        // The catalogue loader uses a factory without a biome compatibility lookup so a map
+        // file keeps its declared biome; the editor applies biome compatibility explicitly.
+        services.AddTransient<AvailableMapsService>(sp => new AvailableMapsService(
+            sp.GetRequiredService<IMapResourceProvider>(),
+            new BattleMapFactory(),
+            sp.GetRequiredService<IMapPreviewRenderer>(),
+            sp.GetRequiredService<IFileService>(),
+            sp.GetRequiredService<IDispatcherService>(),
+            sp.GetRequiredService<ILogger<AvailableMapsService>>(),
+            sp.GetRequiredService<ITerrainAssetService>()));
+        services.AddTransient<MapSourceFilter>();
+        services.AddTransient<Sanet.MakaMek.Presentation.ViewModels.MapConfigViewModel>();
 
         services.AddTransient<MainMenuViewModel>();
         services.AddTransient<NewMapViewModel>();

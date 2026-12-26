@@ -2,15 +2,18 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Reactive.Concurrency;
 using System.Text.Json;
+using AsyncAwaitBestPractices;
 using AsyncAwaitBestPractices.MVVM;
 using Microsoft.Extensions.Logging;
-using Sanet.MakaMek.Assets.Services;
 using Sanet.Localization;
+using Sanet.MakaMek.Assets.Services;
 using Sanet.MakaMek.Map.Models;
 using Sanet.MakaMek.Map.Models.Terrains;
 using Sanet.MakaMek.Map.Services;
 using Sanet.MakaMek.MapEditor.Models;
+using Sanet.MakaMek.MapEditor.Services;
 using Sanet.MakaMek.MapEditor.ViewModels.Wrappers;
+using Sanet.MakaMek.Presentation.ViewModels.Maps;
 using Sanet.MakaMek.Services;
 using Sanet.MVVM.Core.Models;
 using Sanet.MVVM.Core.ViewModels;
@@ -27,15 +30,43 @@ public class EditMapViewModel : BaseViewModel
 
     private readonly IFileService _fileService;
     private readonly IPdfExportService _pdfExportService;
+    private readonly MapBiomeService _biomeService;
     public ITerrainAssetService AssetService { get; }
 
     public ITerrainBitmaskService TerrainBitmaskService { get; }
-    
+
     public IScheduler? Scheduler { get; }
 
     private readonly PropertyChangedEventHandler? _hexConfigurationChangedHandler;
 
     public HexRenderConfigurationViewModel HexConfiguration { get; }
+
+    public ObservableCollection<BiomeOption> BiomeOptions { get; } = [];
+
+    private Task? _biomeLoadTask;
+    private bool _isSyncingBiomeSelection;
+
+    public BiomeOption? SelectedBiome
+    {
+        get;
+        set
+        {
+            if (_isSyncingBiomeSelection)
+            {
+                SetProperty(ref field, value);
+                return;
+            }
+
+            if (ReferenceEquals(field, value)) return;
+            SelectBiomeAsync(value).SafeFireAndForget(ex => Logger.LogError(ex, "Failed to change biome"));
+        }
+    }
+
+    public string CurrentBiomeName
+    {
+        get;
+        private set => SetProperty(ref field, value);
+    } = string.Empty;
 
     public EditMapViewModel(IFileService fileService,
         IPdfExportService pdfExportService,
@@ -43,10 +74,12 @@ public class EditMapViewModel : BaseViewModel
         ILocalizationService localizationService,
         ILogger<EditMapViewModel> logger,
         ITerrainBitmaskService terrainBitmaskService,
-        IScheduler? scheduler)
+        IScheduler? scheduler,
+        MapBiomeService biomeService)
     {
         _fileService = fileService;
         _pdfExportService = pdfExportService;
+        _biomeService = biomeService;
         AssetService = assetService;
         LocalizationService = localizationService;
         Logger = logger;
@@ -55,6 +88,12 @@ public class EditMapViewModel : BaseViewModel
         HexConfiguration = new HexRenderConfigurationViewModel();
         _hexConfigurationChangedHandler = (_, _) => NotifyPropertyChanged(nameof(HexConfiguration));
         HexConfiguration.PropertyChanged += _hexConfigurationChangedHandler;
+    }
+
+    public override void AttachHandlers()
+    {
+        base.AttachHandlers();
+        LoadBiomesAsync().SafeFireAndForget(ex => Logger.LogError(ex, "Failed to load biomes"));
     }
 
     public override void DetachHandlers()
@@ -101,7 +140,13 @@ public class EditMapViewModel : BaseViewModel
     public HexViewModel? HexViewModel
     {
         get;
-        private set => SetProperty(ref field, value);
+        private set
+        {
+            var previous = field;
+            SetProperty(ref field, value);
+            if (!ReferenceEquals(previous, value))
+                NotifyHexInfoPropertiesChanged();
+        }
     }
 
     public bool IsHexInfoVisible
@@ -109,6 +154,14 @@ public class EditMapViewModel : BaseViewModel
         get;
         set => SetProperty(ref field, value);
     }
+
+    public bool SupportsWater => IsTerrainSupported(MakaMekTerrains.Water);
+
+    public bool SupportsBridge => IsTerrainSupported(MakaMekTerrains.Bridge);
+
+    public bool IsWaterSectionVisible => SupportsWater && HexViewModel?.IsWater == true;
+
+    public bool IsBridgeSectionVisible => SupportsBridge && HexViewModel?.IsBridge == true;
 
     private ToolItem? _selectedTool;
     public ToolItem? SelectedTool
@@ -160,6 +213,7 @@ public class EditMapViewModel : BaseViewModel
     {
         if (_currentHex == null) return Task.CompletedTask;
         if (Map == null) return Task.CompletedTask;
+        if (!SupportsWater) return Task.CompletedTask;
         if (!_currentHex.HasTerrain(MakaMekTerrains.Water)) return Task.CompletedTask;
 
         var updatedHex = UpdateHexWithNewWaterDepth(_currentHex, -1);
@@ -175,6 +229,7 @@ public class EditMapViewModel : BaseViewModel
     {
         if (_currentHex == null) return Task.CompletedTask;
         if (Map == null) return Task.CompletedTask;
+        if (!SupportsWater) return Task.CompletedTask;
         if (!_currentHex.HasTerrain(MakaMekTerrains.Water)) return Task.CompletedTask;
 
         var updatedHex = UpdateHexWithNewWaterDepth(_currentHex, 1);
@@ -190,39 +245,24 @@ public class EditMapViewModel : BaseViewModel
     {
         if (_currentHex == null) return Task.CompletedTask;
         if (Map == null) return Task.CompletedTask;
+        if (!SupportsBridge) return Task.CompletedTask;
 
         var bridge = _currentHex.GetTerrain(MakaMekTerrains.Bridge) as BridgeTerrain;
         var road = _currentHex.GetTerrain(MakaMekTerrains.Road);
 
         if (bridge == null && road == null) return Task.CompletedTask;
 
-        Hex updatedHex;
+        var terrains = _currentHex.GetTerrains()
+            .Where(t => t is not BridgeTerrain && !(road != null && t is RoadTerrain))
+            .ToList();
         if (road != null)
-        {
-            updatedHex = new Hex(_currentHex.Coordinates, _currentHex.Level);
-            foreach (var terrain in _currentHex.GetTerrains())
-            {
-                if (terrain is RoadTerrain) continue;
-                updatedHex.AddTerrain(terrain);
-            }
-            updatedHex.AddTerrain(new BridgeTerrain(1, DefaultConstructionFactor));
-        }
+            terrains.Add(new BridgeTerrain(1, DefaultConstructionFactor));
         else
-        {
-            updatedHex = new Hex(_currentHex.Coordinates, _currentHex.Level);
-            foreach (var terrain in _currentHex.GetTerrains())
-            {
-                if (terrain is BridgeTerrain)
-                    updatedHex.AddTerrain(new BridgeTerrain(bridge!.Height + 1, bridge.ConstructionFactor));
-                else
-                    updatedHex.AddTerrain(terrain);
-            }
-        }
+            terrains.Add(new BridgeTerrain(bridge!.Height + 1, bridge.ConstructionFactor));
 
-        Map.AddHex(updatedHex);
-        _currentHex = updatedHex;
-        HexViewModel?.UpdateFromHex(updatedHex);
-        HexUpdated?.Invoke(updatedHex);
+        _currentHex.ReplaceTerrains(terrains);
+        HexViewModel?.UpdateFromHex(_currentHex);
+        HexUpdated?.Invoke(_currentHex);
         return Task.CompletedTask;
     });
 
@@ -230,39 +270,23 @@ public class EditMapViewModel : BaseViewModel
     {
         if (_currentHex == null) return Task.CompletedTask;
         if (Map == null) return Task.CompletedTask;
+        if (!SupportsBridge) return Task.CompletedTask;
 
         var bridge = _currentHex.GetTerrain(MakaMekTerrains.Bridge) as BridgeTerrain;
         if (bridge == null) return Task.CompletedTask;
 
         var newHeight = bridge.Height - 1;
-
-        Hex updatedHex;
+        var terrains = _currentHex.GetTerrains()
+            .Where(t => t is not BridgeTerrain)
+            .ToList();
         if (newHeight <= 0 && !_currentHex.HasTerrain(MakaMekTerrains.Water))
-        {
-            updatedHex = new Hex(_currentHex.Coordinates, _currentHex.Level);
-            foreach (var terrain in _currentHex.GetTerrains())
-            {
-                if (terrain is BridgeTerrain) continue;
-                updatedHex.AddTerrain(terrain);
-            }
-            updatedHex.AddTerrain(new RoadTerrain());
-        }
+            terrains.Add(new RoadTerrain());
         else
-        {
-            updatedHex = new Hex(_currentHex.Coordinates, _currentHex.Level);
-            foreach (var terrain in _currentHex.GetTerrains())
-            {
-                if (terrain is BridgeTerrain)
-                    updatedHex.AddTerrain(new BridgeTerrain(Math.Max(DefaultBridgeHeight, newHeight), bridge.ConstructionFactor));
-                else
-                    updatedHex.AddTerrain(terrain);
-            }
-        }
+            terrains.Add(new BridgeTerrain(Math.Max(DefaultBridgeHeight, newHeight), bridge.ConstructionFactor));
 
-        Map.AddHex(updatedHex);
-        _currentHex = updatedHex;
-        HexViewModel?.UpdateFromHex(updatedHex);
-        HexUpdated?.Invoke(updatedHex);
+        _currentHex.ReplaceTerrains(terrains);
+        HexViewModel?.UpdateFromHex(_currentHex);
+        HexUpdated?.Invoke(_currentHex);
         return Task.CompletedTask;
     });
 
@@ -270,24 +294,19 @@ public class EditMapViewModel : BaseViewModel
     {
         if (_currentHex == null) return Task.CompletedTask;
         if (Map == null) return Task.CompletedTask;
+        if (!SupportsBridge) return Task.CompletedTask;
 
         var bridge = _currentHex.GetTerrain(MakaMekTerrains.Bridge) as BridgeTerrain;
         if (bridge == null) return Task.CompletedTask;
 
         var newCf = Math.Min(MaxConstructionFactor, bridge.ConstructionFactor + ConstructionFactorStep);
-        var updatedHex = new Hex(_currentHex.Coordinates, _currentHex.Level);
-        foreach (var terrain in _currentHex.GetTerrains())
-        {
-            if (terrain is BridgeTerrain)
-                updatedHex.AddTerrain(new BridgeTerrain(bridge.Height, newCf));
-            else
-                updatedHex.AddTerrain(terrain);
-        }
-
-        Map.AddHex(updatedHex);
-        _currentHex = updatedHex;
-        HexViewModel?.UpdateFromHex(updatedHex);
-        HexUpdated?.Invoke(updatedHex);
+        var terrains = _currentHex.GetTerrains()
+            .Where(t => t is not BridgeTerrain)
+            .ToList();
+        terrains.Add(new BridgeTerrain(bridge.Height, newCf));
+        _currentHex.ReplaceTerrains(terrains);
+        HexViewModel?.UpdateFromHex(_currentHex);
+        HexUpdated?.Invoke(_currentHex);
         return Task.CompletedTask;
     });
 
@@ -295,31 +314,220 @@ public class EditMapViewModel : BaseViewModel
     {
         if (_currentHex == null) return Task.CompletedTask;
         if (Map == null) return Task.CompletedTask;
+        if (!SupportsBridge) return Task.CompletedTask;
 
         var bridge = _currentHex.GetTerrain(MakaMekTerrains.Bridge) as BridgeTerrain;
         if (bridge == null) return Task.CompletedTask;
 
         var newCf = Math.Max(MinConstructionFactor, bridge.ConstructionFactor - ConstructionFactorStep);
-        var updatedHex = new Hex(_currentHex.Coordinates, _currentHex.Level);
-        foreach (var terrain in _currentHex.GetTerrains())
-        {
-            if (terrain is BridgeTerrain)
-                updatedHex.AddTerrain(new BridgeTerrain(bridge.Height, newCf));
-            else
-                updatedHex.AddTerrain(terrain);
-        }
-
-        Map.AddHex(updatedHex);
-        _currentHex = updatedHex;
-        HexViewModel?.UpdateFromHex(updatedHex);
-        HexUpdated?.Invoke(updatedHex);
+        var terrains = _currentHex.GetTerrains()
+            .Where(t => t is not BridgeTerrain)
+            .ToList();
+        terrains.Add(new BridgeTerrain(bridge.Height, newCf));
+        _currentHex.ReplaceTerrains(terrains);
+        HexViewModel?.UpdateFromHex(_currentHex);
+        HexUpdated?.Invoke(_currentHex);
         return Task.CompletedTask;
     });
 
     public virtual void Initialize(IBattleMap map)
     {
         Map = map;
-        LoadTools();
+        EnsureCurrentBiomeOption();
+        UpdateCurrentBiomeName();
+        RefreshToolsForBiome();
+        NotifyHexInfoPropertiesChanged();
+    }
+
+    public async Task LoadBiomesAsync()
+    {
+        if (_biomeLoadTask is { IsCompleted: false })
+        {
+            await _biomeLoadTask;
+            return;
+        }
+
+        _biomeLoadTask = LoadBiomesCoreAsync();
+        try
+        {
+            await _biomeLoadTask;
+        }
+        finally
+        {
+            _biomeLoadTask = null;
+        }
+    }
+
+    private async Task LoadBiomesCoreAsync()
+    {
+        try
+        {
+            var loaded = await _biomeService.LoadBiomesAsync();
+            var options = loaded.ToList();
+            var currentBiomeId = Map?.Biome;
+            if (!string.IsNullOrWhiteSpace(currentBiomeId) &&
+                options.All(option => option.Id != currentBiomeId))
+            {
+                options.Add(new BiomeOption(currentBiomeId, currentBiomeId, isAvailable: false));
+            }
+
+            BiomeOptions.Clear();
+            foreach (var option in options)
+                BiomeOptions.Add(option);
+
+            var currentOption = options.FirstOrDefault(option => option.Id == currentBiomeId);
+            if (currentOption != null)
+                SyncSelectedBiome(currentOption);
+
+            UpdateCurrentBiomeName();
+            RefreshToolsForBiome();
+            NotifyHexInfoPropertiesChanged();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load biomes");
+        }
+    }
+
+    /// <summary>
+    /// Selects a new biome for the edited map. Compatible targets are applied directly; targets
+    /// that cannot represent every terrain on the map ask for confirmation and replace unsupported
+    /// terrains with Clear when confirmed.
+    /// </summary>
+    public async Task<bool> SelectBiomeAsync(BiomeOption? option)
+    {
+        if (option == null || Map == null)
+        {
+            NotifyPropertyChanged(nameof(SelectedBiome));
+            return false;
+        }
+
+        if (!option.IsAvailable || string.IsNullOrWhiteSpace(option.Id))
+        {
+            NotifyPropertyChanged(nameof(SelectedBiome));
+            return false;
+        }
+
+        if (string.Equals(option.Id, Map.Biome, StringComparison.Ordinal))
+        {
+            SyncSelectedBiome(option);
+            UpdateCurrentBiomeName();
+            return true;
+        }
+
+        var supportedTerrains = _biomeService.GetSupportedTerrains(option.Id);
+        var unsupportedTerrains = _biomeService.GetUnsupportedTerrains(Map, supportedTerrains);
+        if (unsupportedTerrains.Count > 0)
+        {
+            var unsupportedNames = string.Join(", ",
+                unsupportedTerrains.Select(id => LocalizationService.GetString($"Terrain_{id}")));
+            var affectedHexCount = _biomeService.CountUnsupportedHexes(Map, supportedTerrains);
+            var message = string.Format(
+                LocalizationService.GetString("EditMap_ChangeBiomeConfirmMessage"),
+                option.Name,
+                unsupportedNames,
+                affectedHexCount);
+            var yesAction = new UiAction { Title = LocalizationService.GetString("Dialog_Yes") };
+            var noAction = new UiAction { Title = LocalizationService.GetString("Dialog_No") };
+
+            var selectedAction = await NavigationService.AskForActionAsync(
+                LocalizationService.GetString("EditMap_ChangeBiomeConfirmTitle"),
+                message,
+                yesAction,
+                noAction);
+
+            if (selectedAction != yesAction)
+            {
+                NotifyPropertyChanged(nameof(SelectedBiome));
+                return false;
+            }
+        }
+
+        IBattleMap newMap;
+        try
+        {
+            newMap = _biomeService.CreateWithBiome(Map, option.Id, supportedTerrains);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to change biome to {BiomeId}", option.Id);
+            NotifyPropertyChanged(nameof(SelectedBiome));
+            return false;
+        }
+
+        Map = newMap;
+
+        if (_currentHex != null)
+        {
+            var updatedHex = newMap.GetHex(_currentHex.Coordinates);
+            _currentHex = updatedHex;
+            if (updatedHex != null && HexViewModel != null)
+                HexViewModel.UpdateFromHex(updatedHex);
+            else if (updatedHex == null && HexViewModel != null)
+            {
+                HexViewModel = null;
+                IsHexInfoVisible = false;
+            }
+        }
+
+        SyncSelectedBiome(option);
+        UpdateCurrentBiomeName();
+        RefreshToolsForBiome();
+        NotifyHexInfoPropertiesChanged();
+        return true;
+    }
+
+    private void SyncSelectedBiome(BiomeOption? option)
+    {
+        _isSyncingBiomeSelection = true;
+        try
+        {
+            SelectedBiome = option;
+        }
+        finally
+        {
+            _isSyncingBiomeSelection = false;
+        }
+    }
+
+    private void EnsureCurrentBiomeOption()
+    {
+        if (Map == null || string.IsNullOrWhiteSpace(Map.Biome)) return;
+
+        var currentOption = BiomeOptions.FirstOrDefault(option => option.Id == Map.Biome);
+        if (currentOption == null)
+        {
+            currentOption = new BiomeOption(Map.Biome, Map.Biome, isAvailable: false);
+            BiomeOptions.Add(currentOption);
+        }
+
+        SyncSelectedBiome(currentOption);
+    }
+
+    private void UpdateCurrentBiomeName()
+    {
+        if (Map == null)
+        {
+            CurrentBiomeName = string.Empty;
+            return;
+        }
+
+        var option = BiomeOptions.FirstOrDefault(candidate => candidate.Id == Map.Biome);
+        if (option == null && SelectedBiome?.Id == Map.Biome)
+            option = SelectedBiome;
+        CurrentBiomeName = option?.Name ?? Map.Biome;
+    }
+
+    public bool IsTerrainSupported(MakaMekTerrains terrainId)
+    {
+        var supportedTerrains = Map == null ? null : _biomeService.GetSupportedTerrains(Map.Biome);
+        return supportedTerrains == null || supportedTerrains.Contains(terrainId);
+    }
+
+    private void NotifyHexInfoPropertiesChanged()
+    {
+        NotifyPropertyChanged(nameof(IsWaterSectionVisible));
+        NotifyPropertyChanged(nameof(IsBridgeSectionVisible));
     }
 
     // IMPORTANT: When adding new Terrain subclasses, manually add them here.
@@ -336,43 +544,80 @@ public class EditMapViewModel : BaseViewModel
         new LightWoodsTerrain(),
         new HeavyWoodsTerrain(),
         new RoughTerrain(),
-        new WaterTerrain()
+        new WaterTerrain(),
+        new PavementTerrain(),
+        new RubbleTerrain()
     ];
 
     private const string AssetBaseUri = "avares://Sanet.MakaMek.MapEditor/Assets";
 
-    private void LoadTools()
+    private void RefreshToolsForBiome()
     {
+        var previousTool = SelectedTool;
+        var previousTerrain = SelectedTerrain;
+
         AvailableTerrains.Clear();
         AvailableTools.Clear();
 
         AvailableTools.Add(new ToolItem(LocalizationService.GetString("EditMap_Cursor"), ToolType.Cursor,
             imagePath: $"{AssetBaseUri}/tools/cursor.png"));
 
-        foreach (var terrain in KnownTerrains)
+        foreach (var terrain in KnownTerrains.Where(terrain => IsTerrainSupported(terrain.Id)))
         {
             AvailableTerrains.Add(terrain);
             AvailableTools.Add(new ToolItem(LocalizationService.GetString($"Terrain_{terrain.Id}"), ToolType.Terrain, terrain,
                 imagePath: $"{AssetBaseUri}/terrain/{terrain.Id.ToString().ToLowerInvariant()}.png"));
         }
 
-        AvailableTools.Add(new ToolItem(LocalizationService.GetString("EditMap_RoadBridge"), ToolType.RoadBridge,
-            imagePath: $"{AssetBaseUri}/terrain/road.png"));
+        if (IsTerrainSupported(MakaMekTerrains.Road) || IsTerrainSupported(MakaMekTerrains.Bridge))
+        {
+            AvailableTools.Add(new ToolItem(LocalizationService.GetString("EditMap_RoadBridge"), ToolType.RoadBridge,
+                imagePath: $"{AssetBaseUri}/terrain/road.png"));
+        }
 
         AvailableTools.Add(new ToolItem(LocalizationService.GetString("EditMap_RaiseLevel"), ToolType.RaiseLevel));
         AvailableTools.Add(new ToolItem(LocalizationService.GetString("EditMap_LowerLevel"), ToolType.LowerLevel));
-        AvailableTools.Add(new ToolItem(LocalizationService.GetString("EditMap_IncreaseWaterDepth"), ToolType.IncreaseWaterDepth));
-        AvailableTools.Add(new ToolItem(LocalizationService.GetString("EditMap_DecreaseWaterDepth"), ToolType.DecreaseWaterDepth));
 
-        SelectedTerrain = AvailableTerrains.FirstOrDefault();
-        SelectedTool = AvailableTools.FirstOrDefault(t => t.Type == ToolType.Terrain && t.Terrain == SelectedTerrain);
+        if (IsTerrainSupported(MakaMekTerrains.Water))
+        {
+            AvailableTools.Add(new ToolItem(LocalizationService.GetString("EditMap_IncreaseWaterDepth"), ToolType.IncreaseWaterDepth));
+            AvailableTools.Add(new ToolItem(LocalizationService.GetString("EditMap_DecreaseWaterDepth"), ToolType.DecreaseWaterDepth));
+        }
+
+        ToolItem? toolToSelect = null;
+        if (previousTool != null)
+        {
+            if (previousTool.Type == ToolType.Terrain)
+            {
+                var previousTerrainId = previousTerrain?.Id ?? previousTool.Terrain?.Id;
+                toolToSelect = AvailableTools.FirstOrDefault(tool =>
+                    tool.Type == ToolType.Terrain && tool.Terrain?.Id == previousTerrainId);
+            }
+            else
+            {
+                toolToSelect = AvailableTools.FirstOrDefault(tool => tool.Type == previousTool.Type);
+            }
+        }
+
+        if (toolToSelect == null)
+        {
+            if (previousTool != null && previousTool.Type != ToolType.Terrain)
+            {
+                toolToSelect = AvailableTools.First(tool => tool.Type == ToolType.Cursor);
+            }
+            else
+            {
+                toolToSelect = AvailableTools.FirstOrDefault(tool => tool.Type == ToolType.Terrain)
+                    ?? AvailableTools.First(tool => tool.Type == ToolType.Cursor);
+            }
+        }
+
+        if (toolToSelect.Type == ToolType.Terrain)
+            SelectedTerrain = toolToSelect.Terrain;
+        SelectedTool = toolToSelect;
+        NotifyHexInfoPropertiesChanged();
     }
 
-    /// <summary>
-    /// Handles hex selection based on the current edit mode.
-    /// In Terrain mode, replaces the hex's terrains and returns null.
-    /// In Cursor mode, populates the hex info popup and tracks the current hex.
-    /// </summary>
     /// <summary>
     /// Handles hex selection based on the current edit mode.
     /// In Terrain mode, applies the selected terrain with correct layering rules.
@@ -384,15 +629,20 @@ public class EditMapViewModel : BaseViewModel
         {
             case ToolType.Terrain:
                 if (SelectedTerrain == null) return null;
+                if (!IsTerrainSupported(SelectedTerrain.Id)) return hex;
                 return ApplyTerrainToHex(hex, SelectedTerrain);
 
             case ToolType.Cursor:
                 if (HexViewModel == null)
                     HexViewModel = new HexViewModel(hex, LocalizationService);
                 else
+                {
                     HexViewModel.UpdateFromHex(hex);
+                    NotifyHexInfoPropertiesChanged();
+                }
                 _currentHex = hex;
                 IsHexInfoVisible = true;
+                NotifyHexInfoPropertiesChanged();
                 return null;
 
             case ToolType.RaiseLevel:
@@ -402,19 +652,22 @@ public class EditMapViewModel : BaseViewModel
                 return ReplaceHexWithNewLevel(hex, hex.Level - 1);
 
             case ToolType.IncreaseWaterDepth:
+                if (!SupportsWater) return hex;
                 return UpdateHexWithNewWaterDepth(hex, -1);
 
             case ToolType.DecreaseWaterDepth:
+                if (!SupportsWater) return hex;
                 return UpdateHexWithNewWaterDepth(hex, 1);
 
             case ToolType.RoadBridge:
                 if (Map == null) return null;
                 if (hex.HasTerrain(MakaMekTerrains.Bridge)) return hex;
                 if (hex.HasTerrain(MakaMekTerrains.Road)) return hex;
-                return ApplyTerrainToHex(hex,
-                    hex.HasTerrain(MakaMekTerrains.Water)
-                        ? new BridgeTerrain(DefaultBridgeHeight, DefaultConstructionFactor)
-                        : new RoadTerrain());
+                var roadTerrain = hex.HasTerrain(MakaMekTerrains.Water)
+                    ? (Terrain)new BridgeTerrain(DefaultBridgeHeight, DefaultConstructionFactor)
+                    : new RoadTerrain();
+                if (!IsTerrainSupported(roadTerrain.Id)) return hex;
+                return ApplyTerrainToHex(hex, roadTerrain);
 
             default:
                 return null;
@@ -433,9 +686,10 @@ public class EditMapViewModel : BaseViewModel
     /// - Water replaces any ground terrain and coexists with road layers; adding Water over Road converts Road to Bridge
     /// - Road/Bridge sits on top and coexists with ground + water layers
     /// </summary>
-    private static Hex ApplyTerrainToHex(Hex hex, Terrain terrain)
+    private Hex ApplyTerrainToHex(Hex hex, Terrain terrain)
     {
         var newId = terrain.Id;
+        if (!IsTerrainSupported(newId)) return hex;
 
         if (newId == MakaMekTerrains.Clear)
         {
@@ -447,7 +701,6 @@ public class EditMapViewModel : BaseViewModel
 
         if (IsGroundTerrain(newId))
         {
-            
             var existing = hex.GetTerrains().FirstOrDefault(t => IsGroundTerrain(t.Id));
             if (existing != null)
                 hex.RemoveTerrain(existing.Id);
@@ -463,7 +716,8 @@ public class EditMapViewModel : BaseViewModel
             if (hex.HasTerrain(MakaMekTerrains.Road))
             {
                 hex.RemoveTerrain(MakaMekTerrains.Road);
-                hex.AddTerrain(new BridgeTerrain(DefaultBridgeHeight, DefaultConstructionFactor));
+                if (IsTerrainSupported(MakaMekTerrains.Bridge))
+                    hex.AddTerrain(new BridgeTerrain(DefaultBridgeHeight, DefaultConstructionFactor));
             }
             hex.AddTerrain(terrain);
             return hex;
@@ -474,7 +728,7 @@ public class EditMapViewModel : BaseViewModel
             if (hex.HasTerrain(MakaMekTerrains.Bridge))
                 return hex;
             hex.RemoveTerrain(MakaMekTerrains.Road);
-            if (hex.HasTerrain(MakaMekTerrains.Water))
+            if (hex.HasTerrain(MakaMekTerrains.Water) && IsTerrainSupported(MakaMekTerrains.Bridge))
                 hex.AddTerrain(new BridgeTerrain(DefaultBridgeHeight, DefaultConstructionFactor));
             else
                 hex.AddTerrain(terrain);
@@ -485,9 +739,9 @@ public class EditMapViewModel : BaseViewModel
         {
             hex.RemoveTerrain(MakaMekTerrains.Road);
             hex.RemoveTerrain(MakaMekTerrains.Bridge);
-            if (hex.HasTerrain(MakaMekTerrains.Water) && terrain is BridgeTerrain bt)
+            if (hex.HasTerrain(MakaMekTerrains.Water) && terrain is BridgeTerrain bt && IsTerrainSupported(MakaMekTerrains.Bridge))
                 hex.AddTerrain(new BridgeTerrain(bt.Height, bt.ConstructionFactor));
-            else
+            else if (IsTerrainSupported(MakaMekTerrains.Road))
                 hex.AddTerrain(new RoadTerrain());
             return hex;
         }
@@ -499,18 +753,12 @@ public class EditMapViewModel : BaseViewModel
         return hex;
     }
 
-    private Hex? ReplaceHexWithNewLevel(Hex oldHex, int newLevel)
+    private Hex? ReplaceHexWithNewLevel(Hex hex, int newLevel)
     {
         if (Map == null) return null;
 
-        var newHex = new Hex(oldHex.Coordinates, newLevel);
-        foreach (var terrain in oldHex.GetTerrains())
-        {
-            newHex.AddTerrain(terrain);
-        }
-
-        Map.AddHex(newHex);
-        return newHex;
+        hex.WithLevel(newLevel);
+        return hex;
     }
 
     private Hex? UpdateHexWithNewWaterDepth(Hex hex, int depthDelta)
@@ -527,23 +775,6 @@ public class EditMapViewModel : BaseViewModel
         hex.AddTerrain(new WaterTerrain(newDepth));
 
         return hex;
-    }
-
-    /// <summary>
-    /// Returns edge update data for all valid on-map neighbors of the given coordinates.
-    /// Used by the view to update neighbor HexControls after a level change.
-    /// </summary>
-    public IEnumerable<(HexCoordinates Coordinates, IReadOnlyList<HexEdge> Edges)> GetEdgeUpdatesForNeighbors(
-        HexCoordinates coordinates)
-    {
-        if (Map == null) yield break;
-
-        foreach (var neighborCoords in coordinates.GetAllNeighbours())
-        {
-            if (!Map.IsOnMap(neighborCoords)) continue;
-            var edges = Map.GetHexEdges(neighborCoords);
-            yield return (neighborCoords, edges);
-        }
     }
 
     public async Task ExportMapAsPdf(byte[] pngBytes, int width, int height)

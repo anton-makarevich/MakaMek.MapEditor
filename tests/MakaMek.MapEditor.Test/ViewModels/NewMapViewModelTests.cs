@@ -1,15 +1,19 @@
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using Sanet.Localization;
+using Sanet.MakaMek.Assets.Models.Terrains;
 using Sanet.MakaMek.Assets.Services;
 using Sanet.MakaMek.Core.Services;
-using Sanet.Localization;
 using Sanet.MakaMek.Map.Factories;
 using Sanet.MakaMek.Map.Models;
+using Sanet.MakaMek.Map.Models.Terrains;
 using Sanet.MakaMek.Map.Services;
+using Sanet.MakaMek.MapEditor.Services;
 using Sanet.MakaMek.MapEditor.ViewModels;
 using Sanet.MakaMek.Presentation.ViewModels;
 using Sanet.MakaMek.Presentation.ViewModels.Maps;
 using Sanet.MakaMek.Services;
+using Sanet.MVVM.Core.Models;
 using Sanet.MVVM.Core.Services;
 using Shouldly;
 using Xunit;
@@ -21,26 +25,119 @@ public class NewMapViewModelTests
     private readonly INavigationService _navigationService = Substitute.For<INavigationService>();
     private readonly NewMapViewModel _sut;
     private readonly IBattleMapFactory _mapFactory = Substitute.For<IBattleMapFactory>();
+    private readonly ITerrainAssetService _assetService = Substitute.For<ITerrainAssetService>();
     private readonly ILocalizationService _localizationService = Substitute.For<ILocalizationService>();
+    private readonly ILogger<MapConfigViewModel> _mapConfigLogger = Substitute.For<ILogger<MapConfigViewModel>>();
     private readonly IMapPreviewRenderer _previewRenderer = Substitute.For<IMapPreviewRenderer>();
     private readonly IMapResourceProvider _mapResourceProvider = Substitute.For<IMapResourceProvider>();
     private readonly IFileService _fileService = Substitute.For<IFileService>();
     private readonly IDispatcherService _dispatcherService = Substitute.For<IDispatcherService>();
+    private readonly MapConfigViewModel _mapConfig;
 
     public NewMapViewModelTests()
     {
-        _sut = new NewMapViewModel(
-            new MapGenerationService(_mapFactory, _previewRenderer),
+        _localizationService.GetString(Arg.Any<string>()).Returns(callInfo => callInfo.Arg<string>());
+        _dispatcherService.When(dispatcher => dispatcher.RunOnUIThread(Arg.Any<Action>()))
+            .Do(callInfo => callInfo.Arg<Action>().Invoke());
+        _dispatcherService.When(dispatcher => dispatcher.RunOnUIThread(Arg.Any<Func<Task>>()))
+            .Do(callInfo => { _ = callInfo.Arg<Func<Task>>().Invoke(); });
+        _dispatcherService.InvokeOnUIThread(Arg.Any<Action>())
+            .Returns(callInfo =>
+            {
+                callInfo.Arg<Action>().Invoke();
+                return Task.CompletedTask;
+            });
+
+        _mapConfig = new MapConfigViewModel(
+            new MapGenerationService(_mapFactory, _previewRenderer, _assetService),
             new AvailableMapsService(
                 _mapResourceProvider,
                 _mapFactory,
                 _previewRenderer,
                 _fileService,
                 _dispatcherService,
-                Substitute.For<ILogger<AvailableMapsService>>()),
-            Substitute.For<ILogger<MapConfigViewModel>>(),
-            _localizationService);
+                Substitute.For<ILogger<AvailableMapsService>>(),
+                _assetService),
+            new MapSourceFilter(_localizationService),
+            _dispatcherService,
+            _mapConfigLogger,
+            _localizationService,
+            _assetService);
+
+        _sut = new NewMapViewModel(
+            _mapConfig,
+            new MapBiomeService(_assetService, _mapFactory),
+            _localizationService,
+            Substitute.For<ILogger<NewMapViewModel>>());
         _sut.SetNavigationService(_navigationService);
+    }
+
+
+    private const string GrasslandsId = "makamek.biomes.grasslands";
+    private const string DesertId = "makamek.biomes.desert";
+    private const string SnowId = "makamek.biomes.snow";
+
+    private static readonly IReadOnlySet<MakaMekTerrains> DesertTerrains =
+        new HashSet<MakaMekTerrains> { MakaMekTerrains.Clear, MakaMekTerrains.Rough };
+
+    private void SetupBiome(string biomeId, string name, IReadOnlySet<MakaMekTerrains>? supportedTerrains)
+    {
+        _assetService.GetBiomeManifest(biomeId).Returns(new BiomeManifest
+        {
+            Id = biomeId,
+            Name = name,
+            SupportedTerrains = supportedTerrains
+        });
+        _assetService.TryGetSupportedTerrains(biomeId, out Arg.Any<IReadOnlySet<MakaMekTerrains>?>())
+            .Returns(callInfo =>
+            {
+                callInfo[1] = supportedTerrains;
+                return true;
+            });
+    }
+
+    private void SetupBiomeFactoryPassThrough()
+    {
+        _mapFactory.CreateWithBiome(Arg.Any<IBattleMap>(), Arg.Any<string>())
+            .Returns(callInfo =>
+            {
+                var source = callInfo.ArgAt<IBattleMap>(0);
+                var biome = callInfo.ArgAt<string>(1);
+                return new BattleMapFactory().CreateWithBiome(source, biome);
+            });
+    }
+
+    private void SelectMap(BattleMap map)
+    {
+        _sut.MapConfig.SelectMap(new MapPreviewItem { Name = "Test", Map = map });
+    }
+
+    private static BattleMap CreateMap(string biome, params (int Q, int R, int Level, Terrain[] Terrains)[] hexes)
+    {
+        var map = (BattleMap)new BattleMapFactory().CreateEmpty(5, 4, biome);
+        foreach (var (q, r, level, terrains) in hexes)
+        {
+            var hex = new Hex(new HexCoordinates(q, r), level);
+            foreach (var terrain in terrains)
+                hex.AddTerrain(terrain);
+            map.AddHex(hex);
+        }
+
+        return map;
+    }
+
+    private void SetupConfirmation(bool confirm)
+    {
+        var selectedAction = new UiAction
+        {
+            Title = confirm ? "Dialog_Yes" : "Dialog_No"
+        };
+        _navigationService.AskForActionAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<UiAction>(),
+                Arg.Any<UiAction>())
+            .Returns(selectedAction);
     }
 
     [Fact]
@@ -74,18 +171,19 @@ public class NewMapViewModelTests
     [Fact]
     public async Task EditMapCommand_WhenMapIsNotNull_ShouldInitializeEditViewModelAndNavigate()
     {
-        var map = new BattleMap(3, 3);
+        var map = (BattleMap)new BattleMapFactory().CreateEmpty(3, 3);
         var mapItem = new MapPreviewItem { Name = "Test", Map = map };
         _sut.MapConfig.SelectMap(mapItem);
 
         var editViewModel = new EditMapViewModel(
             Substitute.For<IFileService>(),
             Substitute.For<IPdfExportService>(),
-            Substitute.For<ITerrainAssetService>(),
+            _assetService,
             _localizationService,
             Substitute.For<ILogger<EditMapViewModel>>(),
             Substitute.For<ITerrainBitmaskService>(),
-            null);
+            null,
+            new MapBiomeService(_assetService, new BattleMapFactory()));
         _navigationService.GetViewModel<EditMapViewModel>().Returns(editViewModel);
 
         await _sut.EditMapCommand.ExecuteAsync();
@@ -106,5 +204,195 @@ public class NewMapViewModelTests
         await _sut.OpenAboutCommand.ExecuteAsync();
 
         await _navigationService.Received(1).NavigateToViewModelAsync<Sanet.MakaMek.MapEditor.ViewModels.AboutViewModel>();
+    }
+
+    [Fact]
+    public async Task LoadBiomesAsync_PopulatesOptionsAndSelectsCurrentMapBiome()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        SetupBiome(SnowId, "Snow", null);
+        _assetService.GetLoadedBiomes().Returns(
+            Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId, SnowId]));
+        SelectMap(CreateMap(GrasslandsId, (1, 1, 0, [new ClearTerrain()])));
+
+        await _sut.LoadBiomesAsync();
+
+        _sut.BiomeOptions.Select(option => option.Name).ShouldBe(["Grasslands", "Desert", "Snow"]);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(GrasslandsId);
+        _sut.SelectedBiome.Name.ShouldBe("Grasslands");
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenCompatible_AppliesWithoutConfirmation()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        _assetService.GetLoadedBiomes().Returns(
+            Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId]));
+        SetupBiomeFactoryPassThrough();
+        var map = CreateMap(GrasslandsId, (1, 1, 2, [new ClearTerrain(), new RoughTerrain()]));
+        SelectMap(map);
+        await _sut.LoadBiomesAsync();
+
+        var result = await _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains));
+
+        result.ShouldBeTrue();
+        await _navigationService.DidNotReceiveWithAnyArgs()
+            .AskForActionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<UiAction>(), Arg.Any<UiAction>());
+        _sut.MapConfig.Map.ShouldNotBeNull();
+        _sut.MapConfig.Map.Biome.ShouldBe(DesertId);
+        var hex = _sut.MapConfig.Map.GetHex(new HexCoordinates(1, 1)).ShouldNotBeNull();
+        hex.Biome.ShouldBe(DesertId);
+        hex.Level.ShouldBe(2);
+        hex.HasTerrain(MakaMekTerrains.Clear).ShouldBeTrue();
+        hex.HasTerrain(MakaMekTerrains.Rough).ShouldBeTrue();
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(DesertId);
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenUnsupportedTerrainsConfirmed_ReplacesTerrainsAndShowsDetails()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        _assetService.GetLoadedBiomes().Returns(
+            Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId]));
+        SetupBiomeFactoryPassThrough();
+        _localizationService.GetString("EditMap_ChangeBiomeConfirmMessage").Returns(
+            "Changing biome to {0} will replace unsupported terrain types ({1}) on {2} hex(es) with Clear. Continue?");
+        var map = CreateMap(
+            GrasslandsId,
+            (1, 1, 2, [new LightWoodsTerrain(), new RoadTerrain()]),
+            (2, 2, 1, [new WaterTerrain(-1), new BridgeTerrain(1, 60)]),
+            (3, 3, 3, [new ClearTerrain(), new RoughTerrain()]));
+        SelectMap(map);
+        await _sut.LoadBiomesAsync();
+
+        string? capturedMessage = null;
+        _navigationService.When(nav => nav.AskForActionAsync(
+                Arg.Any<string>(),
+                Arg.Any<string>(),
+                Arg.Any<UiAction>(),
+                Arg.Any<UiAction>()))
+            .Do(callInfo => capturedMessage = callInfo.ArgAt<string>(1));
+        SetupConfirmation(confirm: true);
+
+        var result = await _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains));
+
+        result.ShouldBeTrue();
+        capturedMessage.ShouldNotBeNull();
+        capturedMessage.ShouldContain("Desert");
+        capturedMessage.ShouldContain("Terrain_LightWoods");
+        capturedMessage.ShouldContain("Terrain_Water");
+        capturedMessage.ShouldContain(" on 2 hex(es) ");
+        _sut.MapConfig.Map.ShouldNotBeNull();
+        _sut.MapConfig.Map.Biome.ShouldBe(DesertId);
+        _sut.MapConfig.Map.GetHexes().All(hex => hex.Biome == DesertId).ShouldBeTrue();
+        var clearedPair = _sut.MapConfig.Map.GetHex(new HexCoordinates(1, 1)).ShouldNotBeNull();
+        clearedPair.Level.ShouldBe(2);
+        clearedPair.HasTerrain(MakaMekTerrains.Clear).ShouldBeTrue();
+        clearedPair.HasTerrain(MakaMekTerrains.LightWoods).ShouldBeFalse();
+        clearedPair.HasTerrain(MakaMekTerrains.Road).ShouldBeFalse();
+        var clearedWater = _sut.MapConfig.Map.GetHex(new HexCoordinates(2, 2)).ShouldNotBeNull();
+        clearedWater.Level.ShouldBe(1);
+        clearedWater.HasTerrain(MakaMekTerrains.Clear).ShouldBeTrue();
+        clearedWater.HasTerrain(MakaMekTerrains.Water).ShouldBeFalse();
+        clearedWater.HasTerrain(MakaMekTerrains.Bridge).ShouldBeFalse();
+        var preserved = _sut.MapConfig.Map.GetHex(new HexCoordinates(3, 3)).ShouldNotBeNull();
+        preserved.Level.ShouldBe(3);
+        preserved.HasTerrain(MakaMekTerrains.Clear).ShouldBeTrue();
+        preserved.HasTerrain(MakaMekTerrains.Rough).ShouldBeTrue();
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(DesertId);
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenUnsupportedTerrainsDeclined_KeepsMapAndSelection()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        _assetService.GetLoadedBiomes().Returns(
+            Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId]));
+        var map = CreateMap(GrasslandsId, (1, 1, 2, [new LightWoodsTerrain()]));
+        SelectMap(map);
+        await _sut.LoadBiomesAsync();
+        var previousMap = _sut.MapConfig.Map;
+        var previousSelection = _sut.SelectedBiome;
+        SetupConfirmation(confirm: false);
+
+        var result = await _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains));
+
+        result.ShouldBeFalse();
+        _sut.MapConfig.Map.ShouldBeSameAs(previousMap);
+        _sut.MapConfig.Map.ShouldNotBeNull();
+        _sut.MapConfig.Map.Biome.ShouldBe(GrasslandsId);
+        var hex = _sut.MapConfig.Map.GetHex(new HexCoordinates(1, 1)).ShouldNotBeNull();
+        hex.HasTerrain(MakaMekTerrains.LightWoods).ShouldBeTrue();
+        hex.HasTerrain(MakaMekTerrains.Clear).ShouldBeFalse();
+        _sut.SelectedBiome.ShouldBeSameAs(previousSelection);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(GrasslandsId);
+    }
+
+    [Fact]
+    public async Task SelectBiomeAsync_WhenRestrictedToUniversal_UpdatesMapWithoutConfirmation()
+    {
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        SetupBiome(SnowId, "Snow", null);
+        _assetService.GetLoadedBiomes().Returns(
+            Task.FromResult<IEnumerable<string>>([DesertId, SnowId]));
+        SetupBiomeFactoryPassThrough();
+        var map = CreateMap(DesertId, (1, 1, 2, [new ClearTerrain(), new RoughTerrain()]));
+        SelectMap(map);
+        await _sut.LoadBiomesAsync();
+
+        var result = await _sut.SelectBiomeAsync(new BiomeOption(SnowId, "Snow", true, null));
+
+        result.ShouldBeTrue();
+        await _navigationService.DidNotReceiveWithAnyArgs()
+            .AskForActionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<UiAction>(), Arg.Any<UiAction>());
+        _sut.MapConfig.Map.ShouldNotBeNull();
+        _sut.MapConfig.Map.Biome.ShouldBe(SnowId);
+        _sut.MapConfig.Map.GetHex(new HexCoordinates(1, 1)).ShouldNotBeNull()
+            .Biome.ShouldBe(SnowId);
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(SnowId);
+    }
+
+    [Fact]
+    public async Task EditMapCommand_AfterBiomeSelection_InitializesEditorWithSelectedBiome()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        _assetService.GetLoadedBiomes().Returns(
+            Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId]));
+        SetupBiomeFactoryPassThrough();
+        var map = CreateMap(GrasslandsId, (1, 1, 2, [new ClearTerrain(), new RoughTerrain()]));
+        SelectMap(map);
+        await _sut.LoadBiomesAsync();
+        await _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains));
+
+        var editViewModel = new EditMapViewModel(
+            Substitute.For<IFileService>(),
+            Substitute.For<IPdfExportService>(),
+            _assetService,
+            _localizationService,
+            Substitute.For<ILogger<EditMapViewModel>>(),
+            Substitute.For<ITerrainBitmaskService>(),
+            null,
+            new MapBiomeService(_assetService, new BattleMapFactory(
+                compatibilityPolicy: new Sanet.MakaMek.Map.Models.Terrains.BiomeTerrainCompatibilityPolicy(_assetService))));
+        _navigationService.GetViewModel<EditMapViewModel>().Returns(editViewModel);
+
+        await _sut.EditMapCommand.ExecuteAsync();
+
+        editViewModel.Map.ShouldNotBeNull();
+        editViewModel.Map.Biome.ShouldBe(DesertId);
+        editViewModel.Map.GetHexes().All(hex => hex.Biome == DesertId).ShouldBeTrue();
+        editViewModel.AvailableTerrains.Select(terrain => terrain.Id).ShouldBe(
+            [MakaMekTerrains.Clear, MakaMekTerrains.Rough]);
+        await _navigationService.Received(1).NavigateToViewModelAsync(editViewModel);
     }
 }

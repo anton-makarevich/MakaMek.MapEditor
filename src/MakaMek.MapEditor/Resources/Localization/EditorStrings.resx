@@ -45,6 +45,8 @@
   <data name="EditMap_CloseEditMap" xml:space="preserve"><value>Exit Editor</value></data>
   <data name="EditMap_CloseConfirmTitle" xml:space="preserve"><value>Close Map</value></data>
   <data name="EditMap_CloseConfirmMessage" xml:space="preserve"><value>Are you sure you want to close this map? Any unsaved changes will be lost.</value></data>
+  <data name="EditMap_ChangeBiomeConfirmTitle" xml:space="preserve"><value>Change Biome</value></data>
+  <data name="EditMap_ChangeBiomeConfirmMessage" xml:space="preserve"><value>Changing biome to {0} will replace unsupported terrain types ({1}) on {2} hex(es) with Clear. Continue?</value></data>
   <data name="EditMap_CloseHexInfo" xml:space="preserve"><value>Close</value></data>
   <data name="EditMap_RoadBridge" xml:space="preserve"><value>Road/Bridge</value></data>
   <data name="EditMap_BridgeHeight" xml:space="preserve"><value>Bridge Height:</value></data>

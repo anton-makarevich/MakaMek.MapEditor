@@ -1,4 +1,4 @@
-using Sanet.MakaMek.Map.Data;
+using Sanet.MakaMek.Presentation;
 using Sanet.MVVM.Core.ViewModels;
 
 namespace Sanet.MakaMek.MapEditor.ViewModels.Wrappers;
