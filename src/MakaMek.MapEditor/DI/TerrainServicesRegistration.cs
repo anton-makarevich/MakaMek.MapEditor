@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Sanet.MakaMek.Assets.Configuration;
 using Sanet.MakaMek.Assets.ResourceProviders;
 using Sanet.MakaMek.Assets.Services;
 using Sanet.MakaMek.Assets.Services.PackageReaders;
@@ -26,12 +27,12 @@ internal static class TerrainServicesRegistration
             var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
             var streamProviders = new List<IResourceStreamProvider>
             {
-                new GitHubResourceStreamProvider(
+                new BucketResourceStreamProvider(
+                    "hexes/manifest.json",
                     "mmtx",
-                    "https://api.github.com/repos/anton-makarevich/MakaMek/contents/data",
-                    "hexes/biomes",
+                    BucketDefaults.BaseUrl,
                     cachingService,
-                    loggerFactory.CreateLogger<GitHubResourceStreamProvider>()
+                    loggerFactory.CreateLogger<BucketResourceStreamProvider>()
                 )
             };
             return new TerrainCachingService(
