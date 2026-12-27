@@ -68,6 +68,8 @@ public class EditorLocalizationTests
     [InlineData("EditMap_Settings", "☰ Settings")]
     [InlineData("EditMap_CloseEditMap", "Exit Editor")]
     [InlineData("EditMap_CloseConfirmTitle", "Close Map")]
+    [InlineData("EditMap_ChangeBiomeConfirmTitle", "Change Biome")]
+    [InlineData("EditMap_ChangeBiomeConfirmMessage", "Changing biome to {0} will replace unsupported terrain types ({1}) on {2} hex(es) with Clear. Continue?")]
     [InlineData("EditMap_CloseConfirmMessage", "Are you sure you want to close this map? Any unsaved changes will be lost.")]
     [InlineData("EditMap_CloseHexInfo", "Close")]
     [InlineData("EditMap_Elevation", "Elevation:")]
