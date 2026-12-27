@@ -102,7 +102,7 @@ public class EditMapViewModelBiomeTests
     }
 
     [Fact]
-    public void Initialize_WhenBiomeUniversal_ShowsAllTerrainToolsIncludingPavementAndRubble()
+    public void Initialize_WhenBiomeUniversal_ShowsAllTerrainToolsExcludingPavement()
     {
         SetupSupported(GrasslandsId, null);
         var map = CreateMap();
@@ -117,20 +117,47 @@ public class EditMapViewModelBiomeTests
             MakaMekTerrains.HeavyWoods,
             MakaMekTerrains.Rough,
             MakaMekTerrains.Water,
-            MakaMekTerrains.Pavement,
             MakaMekTerrains.Rubble
         ]);
-        _sut.AvailableTools.Count(t => t.Type == ToolType.Terrain).ShouldBe(7);
+        _sut.AvailableTools.Count(t => t.Type == ToolType.Terrain).ShouldBe(6);
         _sut.AvailableTools.Any(t => t.Type == ToolType.RoadBridge).ShouldBeTrue();
         _sut.AvailableTools.Any(t => t.Type == ToolType.IncreaseWaterDepth).ShouldBeTrue();
         _sut.AvailableTools.Any(t => t.Type == ToolType.DecreaseWaterDepth).ShouldBeTrue();
         _sut.AvailableTools.Any(t => t.Type == ToolType.Cursor).ShouldBeTrue();
         _sut.AvailableTools.Any(t => t.Type == ToolType.RaiseLevel).ShouldBeTrue();
         _sut.AvailableTools.Any(t => t.Type == ToolType.LowerLevel).ShouldBeTrue();
+        _sut.AvailableTools.Any(t => t.Type == ToolType.Terrain && t.Terrain?.Id == MakaMekTerrains.Pavement)
+            .ShouldBeFalse();
         _sut.AvailableTools
-            .Single(t => t.Type == ToolType.Terrain && t.Terrain?.Id == MakaMekTerrains.Pavement)
+            .Single(t => t.Type == ToolType.Terrain && t.Terrain?.Id == MakaMekTerrains.Rubble)
             .ImagePath.ShouldNotBeNull()
-            .ShouldEndWith("/terrain/pavement.png");
+            .ShouldEndWith("/terrain/rubble.png");
+    }
+
+    [Fact]
+    public void Initialize_WhenBiomeListsPavement_DoesNotShowPavementTool()
+    {
+        var supportedTerrains = new HashSet<MakaMekTerrains>
+        {
+            MakaMekTerrains.Clear,
+            MakaMekTerrains.Pavement,
+            MakaMekTerrains.Rubble
+        };
+        SetupSupported(GrasslandsId, supportedTerrains);
+        var map = CreateMap();
+        var hex = AddHex(map, 1, 1, 0, new ClearTerrain());
+
+        _sut.Initialize(map);
+
+        _sut.AvailableTerrains.Select(t => t.Id).ShouldBe(
+            [MakaMekTerrains.Clear, MakaMekTerrains.Rubble]);
+        _sut.AvailableTools.Any(t => t.Type == ToolType.Terrain && t.Terrain?.Id == MakaMekTerrains.Pavement)
+            .ShouldBeFalse();
+        _sut.IsTerrainSupported(MakaMekTerrains.Pavement).ShouldBeFalse();
+
+        _sut.SelectedTerrain = new PavementTerrain();
+        _sut.HandleHexSelection(hex);
+        hex.HasTerrain(MakaMekTerrains.Pavement).ShouldBeFalse();
     }
 
     [Fact]
@@ -141,7 +168,9 @@ public class EditMapViewModelBiomeTests
 
         _sut.Initialize(map);
 
-        _sut.AvailableTerrains.Count.ShouldBe(7);
+        _sut.AvailableTerrains.Count.ShouldBe(6);
+        _sut.AvailableTools.Any(t => t.Type == ToolType.Terrain && t.Terrain?.Id == MakaMekTerrains.Pavement)
+            .ShouldBeFalse();
         _sut.AvailableTools.Any(t => t.Type == ToolType.RoadBridge).ShouldBeTrue();
         _sut.AvailableTools.Any(t => t.Type == ToolType.IncreaseWaterDepth).ShouldBeTrue();
         _sut.AvailableTools.Any(t => t.Type == ToolType.DecreaseWaterDepth).ShouldBeTrue();
@@ -250,7 +279,7 @@ public class EditMapViewModelBiomeTests
         _sut.SelectedBiome.Id.ShouldBe("custom.unknown");
         _sut.SelectedBiome.Name.ShouldBe("custom.unknown");
         _sut.CurrentBiomeName.ShouldBe("custom.unknown");
-        _sut.AvailableTerrains.Count.ShouldBe(7);
+        _sut.AvailableTerrains.Count.ShouldBe(6);
     }
 
     [Fact]
@@ -430,7 +459,7 @@ public class EditMapViewModelBiomeTests
         _sut.Map.ShouldNotBeNull();
         _sut.Map.Biome.ShouldBe(SnowId);
         _sut.Map.GetHexes().All(hex => hex.Biome == SnowId).ShouldBeTrue();
-        _sut.AvailableTerrains.Count.ShouldBe(7);
+        _sut.AvailableTerrains.Count.ShouldBe(6);
         _sut.AvailableTools.Any(t => t.Type == ToolType.RoadBridge).ShouldBeTrue();
         _sut.AvailableTools.Any(t => t.Type == ToolType.IncreaseWaterDepth).ShouldBeTrue();
         _sut.AvailableTools.Any(t => t.Type == ToolType.DecreaseWaterDepth).ShouldBeTrue();
@@ -573,7 +602,7 @@ public class EditMapViewModelBiomeTests
 
         await _sut.LoadBiomesAsync();
 
-        _sut.AvailableTerrains.Count.ShouldBe(7);
+        _sut.AvailableTerrains.Count.ShouldBe(6);
         _sut.SelectedBiome.ShouldNotBeNull();
         _sut.SelectedBiome.Id.ShouldBe(GrasslandsId);
         _sut.CurrentBiomeName.ShouldBe(GrasslandsId);
@@ -608,7 +637,7 @@ public class EditMapViewModelBiomeTests
         _sut.SelectedBiome.ShouldNotBeNull();
         _sut.SelectedBiome.Id.ShouldBe(SnowId);
         _sut.CurrentBiomeName.ShouldBe("Snow");
-        _sut.AvailableTerrains.Count.ShouldBe(7);
+        _sut.AvailableTerrains.Count.ShouldBe(6);
     }
 
     [Fact]

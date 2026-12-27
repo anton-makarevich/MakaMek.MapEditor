@@ -586,6 +586,8 @@ public class EditMapViewModel : BaseViewModel
 
     public bool IsTerrainSupported(MakaMekTerrains terrainId)
     {
+        if (UnsupportedTerrains.Contains(terrainId)) return false;
+
         var supportedTerrains = Map == null ? null : _biomeService.GetSupportedTerrains(Map.Biome);
         return supportedTerrains == null || supportedTerrains.Contains(terrainId);
     }
@@ -603,6 +605,12 @@ public class EditMapViewModel : BaseViewModel
     public const int MinConstructionFactor = 0;
     public const int MaxConstructionFactor = 500;
     public const int ConstructionFactorStep = 5;
+
+    // Biome manifests can list terrains the editor does not support yet.
+    private static readonly HashSet<MakaMekTerrains> UnsupportedTerrains =
+    [
+        MakaMekTerrains.Pavement
+    ];
 
     private static readonly IReadOnlyList<Terrain> KnownTerrains =
     [
