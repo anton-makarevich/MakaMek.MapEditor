@@ -655,9 +655,13 @@ public class EditMapViewModelBiomeTests
                 Arg.Any<UiAction>(),
                 Arg.Any<UiAction>()))
             .Do(_ => throw new InvalidOperationException("dialog failed"));
+        var changedProperties = new List<string?>();
+        _sut.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
 
         var failed = _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains));
         await Should.ThrowAsync<InvalidOperationException>(() => failed);
+
+        changedProperties.ShouldContain(nameof(EditMapViewModel.SelectedBiome));
 
         var result = await _sut.SelectBiomeAsync(new BiomeOption(SnowId, "Snow", true, null));
 

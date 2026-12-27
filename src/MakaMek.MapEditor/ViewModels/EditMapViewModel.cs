@@ -461,16 +461,25 @@ public class EditMapViewModel : BaseViewModel
             return true;
         }
 
-        var supportedTerrains = _biomeService.GetSupportedTerrains(targetOption.Id);
-        var unsupportedTerrains = MapBiomeService.GetUnsupportedTerrains(currentMap, supportedTerrains);
-        if (unsupportedTerrains.Count > 0)
+        IReadOnlySet<MakaMekTerrains>? supportedTerrains;
+        try
         {
-            var confirmed = await ConfirmBiomeChangeAsync(targetOption, currentMap, supportedTerrains, unsupportedTerrains);
-            if (!confirmed || IsBiomeSelectionStale(version, currentMap))
+            supportedTerrains = _biomeService.GetSupportedTerrains(targetOption.Id);
+            var unsupportedTerrains = MapBiomeService.GetUnsupportedTerrains(currentMap, supportedTerrains);
+            if (unsupportedTerrains.Count > 0)
             {
-                NotifyPropertyChanged(nameof(SelectedBiome));
-                return false;
+                var confirmed = await ConfirmBiomeChangeAsync(targetOption, currentMap, supportedTerrains, unsupportedTerrains);
+                if (!confirmed || IsBiomeSelectionStale(version, currentMap))
+                {
+                    NotifyPropertyChanged(nameof(SelectedBiome));
+                    return false;
+                }
             }
+        }
+        catch
+        {
+            NotifyPropertyChanged(nameof(SelectedBiome));
+            throw;
         }
 
         IBattleMap newMap;
