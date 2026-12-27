@@ -844,4 +844,31 @@ public class NewMapViewModelTests
         _sut.MapConfig.SelectedBiome.ShouldNotBeNull();
         _sut.MapConfig.SelectedBiome.Id.ShouldBe(SnowId);
     }
+
+    [Fact]
+    public async Task MapConfig_WhenUserSelectedBiomeBecomesUnavailableAndOverrideDisabled_SyncsSelectionToMapBiome()
+    {
+        SetupBiome(GrasslandsId, "Grasslands", null);
+        SetupBiome(DesertId, "Desert", DesertTerrains);
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([GrasslandsId, DesertId]));
+        SetupBiomeFactoryPassThrough();
+        SelectMap(CreateMap(GrasslandsId, (1, 1, 0, [new ClearTerrain()])));
+        await _sut.LoadBiomesAsync();
+        (await _sut.SelectBiomeAsync(new BiomeOption(DesertId, "Desert", true, DesertTerrains))).ShouldBeTrue();
+
+        _assetService.GetLoadedBiomes().Returns(Task.FromResult<IEnumerable<string>>([GrasslandsId]));
+        await _sut.LoadBiomesAsync();
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(DesertId);
+        _sut.SelectedBiome.IsAvailable.ShouldBeFalse();
+
+        _sut.MapConfig.IsBiomeOverrideEnabled = false;
+
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(GrasslandsId);
+        _sut.SelectedBiome.IsAvailable.ShouldBeTrue();
+        _sut.MapConfig.Map.ShouldNotBeNull();
+        _sut.MapConfig.Map.Biome.ShouldBe(GrasslandsId);
+        _sut.MapConfig.IsBiomeOverrideEnabled.ShouldBeFalse();
+    }
 }
