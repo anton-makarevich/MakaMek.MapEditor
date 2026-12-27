@@ -45,7 +45,8 @@ Notes:
   of the HTTPS terrain-data download (app functionality; ephemeral, not
   retained). All other data types: not collected.
 - **Data shared:** No data is shared with third parties beyond the IP address
-  necessarily visible to GitHub during the HTTPS download (ephemeral, as
+  necessarily visible to the MakaMek data bucket (data.makamek.nl) during the
+  HTTPS download (ephemeral, as
   disclosed above); nothing is shared for advertising, analytics, or any other
   purpose.
 - **Data encrypted in transit:** Yes (HTTPS).
