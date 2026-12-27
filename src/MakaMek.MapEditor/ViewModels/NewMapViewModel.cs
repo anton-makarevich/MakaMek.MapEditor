@@ -466,12 +466,24 @@ public class NewMapViewModel : BaseViewModel
         var unsupportedTerrains = MapBiomeService.GetUnsupportedTerrains(map, supportedTerrains);
         if (unsupportedTerrains.Count > 0)
         {
-            SelectBiomeAsync(targetBiome).SafeFireAndForget(ex => LogError(_logger, ex, "Failed to apply biome"));
+            ReapplyBiomeSelectionAsync(targetBiome)
+                .SafeFireAndForget(ex => LogError(_logger, ex, "Failed to apply biome"));
             return;
         }
 
         ApplySharedBiomeSelection(targetBiome, enabled: true);
         SyncSelectedBiome(targetBiome);
+    }
+
+    private async Task ReapplyBiomeSelectionAsync(BiomeOption targetBiome)
+    {
+        var selection = SelectBiomeAsync(targetBiome);
+        var selectionVersion = _biomeSelectionVersion;
+        if (await selection || selectionVersion != _biomeSelectionVersion) return;
+        if (!ReferenceEquals(_userSelectedBiome, targetBiome)) return;
+
+        _userSelectedBiome = null;
+        SyncSelectionForBiome(MapConfig.Map?.Biome);
     }
 
     private static void LogError(ILogger logger, Exception exception, string message) =>

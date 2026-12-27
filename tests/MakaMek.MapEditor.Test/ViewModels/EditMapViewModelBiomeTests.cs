@@ -591,6 +591,25 @@ public class EditMapViewModelBiomeTests
     }
 
     [Fact]
+    public async Task LowerBridgeLevelCommand_WhenRoadUnsupported_KeepsSupportedBridge()
+    {
+        SetupSupported(DesertId, new HashSet<MakaMekTerrains> { MakaMekTerrains.Clear, MakaMekTerrains.Bridge });
+        var map = CreateMap(4, 4, DesertId);
+        var hex = AddHex(map, 1, 1, 0, new ClearTerrain(), new BridgeTerrain(2, 60));
+        _sut.Initialize(map);
+        SelectCursor(_sut, hex);
+
+        await _sut.LowerBridgeLevelCommand.ExecuteAsync();
+        (hex.GetTerrain(MakaMekTerrains.Bridge) as BridgeTerrain).ShouldNotBeNull().Height.ShouldBe(1);
+
+        await _sut.LowerBridgeLevelCommand.ExecuteAsync();
+        var bridge = hex.GetTerrain(MakaMekTerrains.Bridge).ShouldBeOfType<BridgeTerrain>();
+        bridge.Height.ShouldBe(0);
+        bridge.ConstructionFactor.ShouldBe(60);
+        hex.HasTerrain(MakaMekTerrains.Road).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task LoadBiomesAsync_WhenServiceThrows_LogsAndKeepsFallbackTools()
     {
         SetupSupported(GrasslandsId, null);

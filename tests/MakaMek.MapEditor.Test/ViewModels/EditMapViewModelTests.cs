@@ -1867,12 +1867,16 @@ public class EditMapViewModelTests
         _sut.Initialize(map);
         SelectHexViaCursor(_sut, hex);
 
+        var changedProperties = new List<string?>();
+        _sut.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
+
         await _sut.LowerBridgeLevelCommand.ExecuteAsync();
 
         var mapHex = map.GetHex(new HexCoordinates(1, 1));
         mapHex.ShouldNotBeNull();
         mapHex.HasTerrain(MakaMekTerrains.Road).ShouldBeTrue();
         mapHex.HasTerrain(MakaMekTerrains.Bridge).ShouldBeFalse();
+        changedProperties.ShouldContain(nameof(EditMapViewModel.IsBridgeSectionVisible));
     }
 
     [Fact]
@@ -1924,6 +1928,8 @@ public class EditMapViewModelTests
         map.AddHex(hex);
         _sut.Initialize(map);
         SelectHexViaCursor(_sut, hex);
+        var changedProperties = new List<string?>();
+        _sut.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
 
         await _sut.IncreaseConstructionFactorCommand.ExecuteAsync();
 
@@ -1932,6 +1938,7 @@ public class EditMapViewModelTests
         var bridge = mapHex.GetTerrain(MakaMekTerrains.Bridge) as BridgeTerrain;
         bridge.ShouldNotBeNull();
         bridge.ConstructionFactor.ShouldBe(65);
+        changedProperties.ShouldContain(nameof(EditMapViewModel.IsBridgeSectionVisible));
     }
 
     [Fact]

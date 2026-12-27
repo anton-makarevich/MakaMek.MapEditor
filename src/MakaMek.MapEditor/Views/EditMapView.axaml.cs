@@ -2,6 +2,7 @@ using System.ComponentModel;
 using AsyncAwaitBestPractices;
 using Avalonia;
 using Avalonia.Interactivity;
+using Microsoft.Extensions.Logging;
 using Sanet.Localization;
 using Sanet.MakaMek.Map.Models;
 using Sanet.MakaMek.MapEditor.Models;
@@ -144,8 +145,17 @@ public partial class EditMapView : BaseView<EditMapViewModel>
                 ClearSelectionOutline();
         }
 
-        _ = MapCanvas.PrefetchAllBitmapsAsync();
+        MapCanvas.PrefetchAllBitmapsAsync()
+            .SafeFireAndForget(LogPrefetchFailed);
     }
+
+    private void LogPrefetchFailed(Exception exception) =>
+        ViewModel?.Logger.Log<object>(
+            LogLevel.Error,
+            default,
+            "Failed to prefetch map bitmaps",
+            exception,
+            static (state, _) => state.ToString() ?? string.Empty);
 
     private void UpdateCanvasExtent(double maxH, double maxV)
     {

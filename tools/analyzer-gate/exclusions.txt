@@ -26,9 +26,9 @@ src/MakaMek.MapEditor/Views/EditMapView.axaml.cs:CA1501:EditMapView
 src/MakaMek.MapEditor/Views/MainMenuView.axaml.cs:CA1501:MainMenuView
 src/MakaMek.MapEditor/Views/MainWindow.axaml.cs:CA1501:MainWindow
 src/MakaMek.MapEditor/Views/NewMapView.axaml.cs:CA1501:NewMapView
-# EditMapView (64): the compiled AXAML view wires the map editor controls and commands.
+# EditMapView (65): the compiled AXAML view wires the map editor controls and commands.
 src/MakaMek.MapEditor/Views/EditMapView.axaml.cs:CA1506:EditMapView
-# EditMapViewModel (51): the public bindable surface is consumed by compiled AXAML bindings.
+# EditMapViewModel (61): the public bindable surface is consumed by compiled AXAML bindings.
 src/MakaMek.MapEditor/ViewModels/EditMapViewModel.cs:CA1506:EditMapViewModel
 # Pre-existing style debt: remove when these files are otherwise touched.
 src/MakaMek.MapEditor/Converters/StringToImageConverter.cs:IDE0005

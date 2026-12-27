@@ -285,14 +285,19 @@ public class EditMapViewModel : BaseViewModel
         if (bridge == null) return Task.CompletedTask;
 
         var newHeight = bridge.Height - 1;
-        var terrains = BuildLoweredBridgeTerrains(_currentHex, bridge, newHeight);
+        var roadSupported = IsTerrainSupported(MakaMekTerrains.Road);
+        var terrains = BuildLoweredBridgeTerrains(_currentHex, bridge, newHeight, roadSupported);
         ApplyUpdatedTerrains(terrains);
         return Task.CompletedTask;
     }
 
-    private static List<Terrain> BuildLoweredBridgeTerrains(Hex currentHex, BridgeTerrain bridge, int newHeight)
+    private static List<Terrain> BuildLoweredBridgeTerrains(
+        Hex currentHex,
+        BridgeTerrain bridge,
+        int newHeight,
+        bool roadSupported)
     {
-        var replaceWithRoad = newHeight <= 0 && !currentHex.HasTerrain(MakaMekTerrains.Water);
+        var replaceWithRoad = roadSupported && newHeight <= 0 && !currentHex.HasTerrain(MakaMekTerrains.Water);
         var terrains = currentHex.GetTerrains()
             .Where(terrain => terrain is not BridgeTerrain)
             .ToList();
@@ -306,6 +311,7 @@ public class EditMapViewModel : BaseViewModel
     {
         _currentHex!.ReplaceTerrains(terrains);
         HexViewModel?.UpdateFromHex(_currentHex);
+        NotifyHexInfoPropertiesChanged();
         HexUpdated?.Invoke(_currentHex);
     }
 
@@ -325,6 +331,7 @@ public class EditMapViewModel : BaseViewModel
         terrains.Add(new BridgeTerrain(bridge.Height, newCf));
         _currentHex.ReplaceTerrains(terrains);
         HexViewModel?.UpdateFromHex(_currentHex);
+        NotifyHexInfoPropertiesChanged();
         HexUpdated?.Invoke(_currentHex);
         return Task.CompletedTask;
     });
@@ -345,6 +352,7 @@ public class EditMapViewModel : BaseViewModel
         terrains.Add(new BridgeTerrain(bridge.Height, newCf));
         _currentHex.ReplaceTerrains(terrains);
         HexViewModel?.UpdateFromHex(_currentHex);
+        NotifyHexInfoPropertiesChanged();
         HexUpdated?.Invoke(_currentHex);
         return Task.CompletedTask;
     });

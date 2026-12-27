@@ -678,6 +678,9 @@ public class NewMapViewModelTests
         hex.HasTerrain(MakaMekTerrains.LightWoods).ShouldBeTrue();
         hex.HasTerrain(MakaMekTerrains.Clear).ShouldBeFalse();
         _sut.MapConfig.Map.ShouldBeSameAs(map);
+        _sut.MapConfig.IsBiomeOverrideEnabled.ShouldBeFalse();
+        _sut.SelectedBiome.ShouldNotBeNull();
+        _sut.SelectedBiome.Id.ShouldBe(GrasslandsId);
     }
 
     [Fact]
