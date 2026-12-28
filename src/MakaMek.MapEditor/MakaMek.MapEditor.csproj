@@ -28,10 +28,10 @@
     <PackageReference Include="Sanet.MakaMek.Services" Version="0.71.0" />
     <PackageReference Include="Sanet.MakaMek.Services.Avalonia" Version="0.71.0" />
     <PackageReference Include="Sanet.MakaMek.Avalonia.Controls" Version="0.71.0" />
-    <PackageReference Include="Sanet.MVVM.Core" Version="1.7.3" />
-    <PackageReference Include="Sanet.MVVM.DI.Avalonia" Version="1.7.12200" />
-    <PackageReference Include="Sanet.MVVM.Navigation.Avalonia" Version="1.7.12200" />
-    <PackageReference Include="Sanet.MVVM.Views.Avalonia" Version="1.7.12200" />
+    <PackageReference Include="Sanet.MVVM.Core" Version="1.8.0" />
+    <PackageReference Include="Sanet.MVVM.DI.Avalonia" Version="1.7.12220" />
+    <PackageReference Include="Sanet.MVVM.Navigation.Avalonia" Version="1.8.12220" />
+    <PackageReference Include="Sanet.MVVM.Views.Avalonia" Version="1.7.12220" />
     <PackageReference Include="System.Reactive" Version="7.0.0" />
   </ItemGroup>
 
