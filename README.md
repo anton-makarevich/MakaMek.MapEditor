@@ -125,11 +125,14 @@ ANALYZER_BASE=origin/main mise run analyzer-gate
 mise run analyzer-gate -- src/MakaMek.MapEditor/ViewModels/EditMapViewModel.cs
 ```
 
-The diff-scoped gate applies both analyzer and style passes to the reusable
-editor library (`src/MakaMek.MapEditor`) using the same deterministic
-analyzer/Sonar rules as MakaMek, and only the style pass to the desktop head
-(`src/MakaMek.MapEditor.Desktop`) and test project
-(`tests/MakaMek.MapEditor.Test`). Rules are in `.editorconfig`,
+The diff-scoped gate uses [Sanet.SharpGate](https://github.com/anton-makarevich/Sanet.SharpGate),
+pinned to an exact version in `.config/dotnet-tools.json`; `mise run analyzer-gate`
+restores the local tool before running it. Repository settings live in
+`tools/analyzer-gate/config.json`. The gate applies both analyzer and style
+passes to the reusable editor library (`src/MakaMek.MapEditor`) using the same
+deterministic analyzer/Sonar rules as MakaMek, and only the style pass to the
+desktop head (`src/MakaMek.MapEditor.Desktop`) and test project
+(`tests/MakaMek.MapEditor.Test`). Rules are derived from `.editorconfig`,
 code-metrics thresholds in `CodeMetricsConfig.txt` (validated through
 `.globalconfig`/CA1509), and the narrow pre-existing allowlist in
 `tools/analyzer-gate/exclusions.txt`. Platform-head paths
@@ -138,7 +141,8 @@ code-metrics thresholds in `CodeMetricsConfig.txt` (validated through
 shared validation workflow installs the Android and browser workloads and
 builds those heads, and validates the iOS head in a separate macOS stage.
 The gate is zero-tolerance for new debt; do not add suppressions or new
-allowlist entries to hide findings.
+allowlist entries to hide findings. `.github/workflows/analyzers.yml` runs the
+gate on pull requests using the base branch's pinned tool and configuration.
 
 ### Required secrets and permissions
 
@@ -162,7 +166,8 @@ is bound to it.
   `.opencode/agents/pr-review-remediation.md`,
   `.opencode/agents/test-coverage-writer.md`, the vendored
   `.opencode/skills/code-review/**`, `.editorconfig`, `.globalconfig`,
-  `CodeMetricsConfig.txt`, `tools/analyzer-gate/**` and `mise.toml`). On the PR
+  `CodeMetricsConfig.txt`, `tools/analyzer-gate/**`,
+  `.config/dotnet-tools.json` and `mise.toml`). On the PR
   that first adds them they are absent from the base revision, so the shared
   workflows fail closed with a clear "missing from the base revision" message
   until the change is merged to `main` (the default branch). Merge the
