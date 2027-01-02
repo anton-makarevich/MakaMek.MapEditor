@@ -48,7 +48,7 @@ jobs:
   run_remediation_command:
     needs: command_gate
     if: needs.command_gate.outputs.eligible == 'true'
-    uses: anton-makarevich/Sanet.Forge/.github/workflows/pr-review-remediation-trigger.yml@784a9bec97f564ec8f2f6a601fd34cb8ac78ea9f
+    uses: anton-makarevich/Sanet.Forge/.github/workflows/pr-review-remediation-trigger.yml@4b48551edec5e8e713f1b5bd2463503a396f2c91
     permissions:
       actions: read
       contents: write

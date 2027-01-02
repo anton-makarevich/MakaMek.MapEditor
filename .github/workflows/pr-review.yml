@@ -73,7 +73,7 @@ jobs:
       # supersede an in-progress review; an owner command waits its turn.
       group: pr-review-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    uses: anton-makarevich/Sanet.Forge/.github/workflows/pr-review.yml@784a9bec97f564ec8f2f6a601fd34cb8ac78ea9f
+    uses: anton-makarevich/Sanet.Forge/.github/workflows/pr-review.yml@4b48551edec5e8e713f1b5bd2463503a396f2c91
     permissions:
       actions: read
       contents: read

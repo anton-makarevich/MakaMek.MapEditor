@@ -56,11 +56,13 @@ jobs:
               exit 1
             fi
           done
+          rm -f dotnet-tools.json .config/dotnet-tools.json
+          if [ -f "${tooling}/dotnet-tools.json" ]; then
+            cp "${tooling}/dotnet-tools.json" dotnet-tools.json
+          fi
           if [ -f "${tooling}/.config/dotnet-tools.json" ]; then
             mkdir -p .config
             cp "${tooling}/.config/dotnet-tools.json" .config/dotnet-tools.json
-          else
-            rm -f .config/dotnet-tools.json
           fi
           find . -maxdepth 1 -iname 'nuget.config' -delete
           base_nuget="$(find "${tooling}" -maxdepth 1 -type f -iname 'nuget.config' -print -quit)"
@@ -82,7 +84,7 @@ jobs:
           MISE_OVERRIDE_CONFIG_FILENAMES: mise.toml
         run: |
           set -euo pipefail
-          if [ -f .config/dotnet-tools.json ]; then
+          if [ -f dotnet-tools.json ] || [ -f .config/dotnet-tools.json ]; then
             dotnet tool restore
           fi
           ANALYZER_BASE="origin/${BASE_REF}" mise run analyzer-gate
