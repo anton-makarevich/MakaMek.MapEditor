@@ -29,16 +29,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-
-      - name: Setup mise
-        uses: jdx/mise-action@v5
-        with:
-          install: false
-
       - name: Stage base analyzer tooling
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -48,12 +38,18 @@ jobs:
           tooling="${RUNNER_TEMP}/analyzer-gate-base"
           rm -rf "${tooling}"
           git worktree add --detach "${tooling}" "origin/${BASE_REF}"
-          for file in mise.toml .editorconfig .globalconfig CodeMetricsConfig.txt Directory.Build.props; do
+          for file in mise.toml .editorconfig .globalconfig CodeMetricsConfig.txt Directory.Build.props global.json; do
             if [ -f "${tooling}/${file}" ]; then
               cp "${tooling}/${file}" "${file}"
             else
               echo "::error::Base analyzer config ${file} is missing from ${BASE_REF}."
               exit 1
+            fi
+          done
+          for file in Directory.Build.targets Directory.Packages.props Directory.Solution.props Directory.Solution.targets Directory.Build.rsp; do
+            rm -f "${file}"
+            if [ -f "${tooling}/${file}" ]; then
+              cp "${tooling}/${file}" "${file}"
             fi
           done
           rm -f dotnet-tools.json .config/dotnet-tools.json
@@ -77,6 +73,16 @@ jobs:
             exit 1
           fi
           git worktree remove --force "${tooling}"
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Setup mise
+        uses: jdx/mise-action@v5
+        with:
+          install: false
 
       - name: Verify analyzers on changed files
         env:

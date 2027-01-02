@@ -39,3 +39,4 @@ jobs:
       module_workflow_regex: mapeditor
       instrumented_source_regex: 'MakaMek\.MapEditor/ViewModels'
       cocodif_include: src/MakaMek.MapEditor/ViewModels/**
+      agent_restart_paths: '**'
