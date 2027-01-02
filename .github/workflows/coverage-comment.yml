@@ -26,7 +26,7 @@ jobs:
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       !startsWith(github.event.workflow_run.head_branch, 'agent/')
-    uses: anton-makarevich/Sanet.Forge/.github/workflows/coverage-comment.yml@7f79129bdcbad1a89b89d71c3aae96bf28fe81a8
+    uses: anton-makarevich/Sanet.Forge/.github/workflows/coverage-comment.yml@d9cbf18f495118006db8580240bce79a754cafd8
     permissions:
       actions: read
       contents: write
@@ -39,3 +39,4 @@ jobs:
       module_workflow_regex: mapeditor
       instrumented_source_regex: 'MakaMek\.MapEditor/ViewModels'
       cocodif_include: src/MakaMek.MapEditor/ViewModels/**
+      agent_restart_paths: '**'

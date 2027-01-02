@@ -1,0 +1,17 @@
+{
+  "analyzedProjectPrefixes": [
+    "src/MakaMek.MapEditor/"
+  ],
+  "styleOnlyProjectPrefixes": [
+    "src/MakaMek.MapEditor.Desktop/",
+    "tests/MakaMek.MapEditor.Test/"
+  ],
+  "platformHeadPrefixes": [
+    "src/MakaMek.MapEditor.Android/",
+    "src/MakaMek.MapEditor.Browser/",
+    "src/MakaMek.MapEditor.iOS/"
+  ],
+  "codeMetricsConfigPath": "CodeMetricsConfig.txt",
+  "codeMetricsConfigValidationProject": "src/MakaMek.MapEditor/MakaMek.MapEditor.csproj",
+  "exclusionsFile": "tools/analyzer-gate/exclusions.txt"
+}

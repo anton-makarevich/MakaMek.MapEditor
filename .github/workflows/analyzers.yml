@@ -1,0 +1,96 @@
+name: Analyzer Gate
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'Directory.Build.props'
+      - '.editorconfig'
+      - '.globalconfig'
+      - 'CodeMetricsConfig.txt'
+      - 'mise.toml'
+      - 'tools/analyzer-gate/**'
+      - '.config/dotnet-tools.json'
+      - '.github/workflows/analyzers.yml'
+
+jobs:
+  changed-code-analyzers:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Stage base analyzer tooling
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_REF"
+          tooling="${RUNNER_TEMP}/analyzer-gate-base"
+          rm -rf "${tooling}"
+          git worktree add --detach "${tooling}" "origin/${BASE_REF}"
+          for file in mise.toml .editorconfig .globalconfig CodeMetricsConfig.txt Directory.Build.props global.json; do
+            if [ -f "${tooling}/${file}" ]; then
+              cp "${tooling}/${file}" "${file}"
+            else
+              echo "::error::Base analyzer config ${file} is missing from ${BASE_REF}."
+              exit 1
+            fi
+          done
+          for file in Directory.Build.targets Directory.Packages.props Directory.Solution.props Directory.Solution.targets Directory.Build.rsp; do
+            rm -f "${file}"
+            if [ -f "${tooling}/${file}" ]; then
+              cp "${tooling}/${file}" "${file}"
+            fi
+          done
+          rm -f dotnet-tools.json .config/dotnet-tools.json
+          if [ -f "${tooling}/dotnet-tools.json" ]; then
+            cp "${tooling}/dotnet-tools.json" dotnet-tools.json
+          fi
+          if [ -f "${tooling}/.config/dotnet-tools.json" ]; then
+            mkdir -p .config
+            cp "${tooling}/.config/dotnet-tools.json" .config/dotnet-tools.json
+          fi
+          find . -maxdepth 1 -iname 'nuget.config' -delete
+          base_nuget="$(find "${tooling}" -maxdepth 1 -type f -iname 'nuget.config' -print -quit)"
+          if [ -n "${base_nuget}" ]; then
+            cp "${base_nuget}" "$(basename "${base_nuget}")"
+          fi
+          if [ -d "${tooling}/tools/analyzer-gate" ]; then
+            rm -rf tools/analyzer-gate
+            cp -R "${tooling}/tools/analyzer-gate" tools/analyzer-gate
+          else
+            echo "::error::Base analyzer gate is missing from ${BASE_REF}."
+            exit 1
+          fi
+          git worktree remove --force "${tooling}"
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Setup mise
+        uses: jdx/mise-action@v5
+        with:
+          install: false
+
+      - name: Verify analyzers on changed files
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          MISE_OVERRIDE_CONFIG_FILENAMES: mise.toml
+        run: |
+          set -euo pipefail
+          if [ -f dotnet-tools.json ] || [ -f .config/dotnet-tools.json ]; then
+            dotnet tool restore
+          fi
+          ANALYZER_BASE="origin/${BASE_REF}" mise run analyzer-gate
