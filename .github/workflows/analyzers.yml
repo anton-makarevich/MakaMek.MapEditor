@@ -62,6 +62,11 @@ jobs:
           else
             rm -f .config/dotnet-tools.json
           fi
+          find . -maxdepth 1 -iname 'nuget.config' -delete
+          base_nuget="$(find "${tooling}" -maxdepth 1 -type f -iname 'nuget.config' -print -quit)"
+          if [ -n "${base_nuget}" ]; then
+            cp "${base_nuget}" "$(basename "${base_nuget}")"
+          fi
           if [ -d "${tooling}/tools/analyzer-gate" ]; then
             rm -rf tools/analyzer-gate
             cp -R "${tooling}/tools/analyzer-gate" tools/analyzer-gate
@@ -74,6 +79,7 @@ jobs:
       - name: Verify analyzers on changed files
         env:
           BASE_REF: ${{ github.base_ref }}
+          MISE_OVERRIDE_CONFIG_FILENAMES: mise.toml
         run: |
           set -euo pipefail
           if [ -f .config/dotnet-tools.json ]; then
